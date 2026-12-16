@@ -59,7 +59,7 @@ export async function getVision(
 
   const { data: sugRow, error: gErr } = await supabase
     .from('photo_suggestions')
-    .select('model, body')
+    .select('model, body, verdict')
     .eq('photo_id', photoId)
     .maybeSingle();
   if (gErr) return ERR_GENERIC;
@@ -68,7 +68,9 @@ export async function getVision(
     setting: settingRow
       ? { modelId: settingRow.model_id, freeOnly: settingRow.free_only }
       : null,
-    suggestion: sugRow ? { model: sugRow.model, text: sugRow.body } : null,
+    suggestion: sugRow
+      ? { model: sugRow.model, text: sugRow.body, verdict: sugRow.verdict }
+      : null,
     configured: Boolean(process.env.OPENROUTER_API_KEY),
   };
 }
@@ -215,10 +217,146 @@ export async function analyzePhoto(
         photo_id: photoId,
         model: suggestion.model,
         body: suggestion.text,
+        verdict: suggestion.verdict,
         analyzed_at: new Date().toISOString(),
       },
       { onConflict: 'photo_id' },
     );
   if (uErr) return { error: 'Nie udało się zapisać sugestii.' };
   return suggestion;
+}
+
+export interface BatchResult {
+  processed: number;
+  failed: number;
+  remaining: number;
+  total: number;
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Batch pass over an area: analyzes up to `limit` photos that have no
+// suggestion yet and stores each verdict. Resumable — the caller loops
+// until remaining reaches 0; transient shared-pool 429s get one retry.
+export async function analyzeAreaBatch(
+  areaId: string,
+  limit = 3,
+): Promise<BatchResult | Err> {
+  if (!supabaseConfigured() || !UUID_RE.test(areaId)) return ERR_GENERIC;
+  if (!process.env.OPENROUTER_API_KEY) {
+    return { error: 'Analiza AI nie jest skonfigurowana.' };
+  }
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return ERR_AUTH;
+
+  const { data: reviewable } = await supabase
+    .from('reviewable_areas')
+    .select('id')
+    .eq('id', areaId)
+    .maybeSingle();
+  if (!reviewable) {
+    return { error: 'Brak uprawnień do analizy tego rejonu.' };
+  }
+
+  const { data: area, error: aErr } = await supabase
+    .from('areas')
+    .select('projects!inner(organization_id)')
+    .eq('id', areaId)
+    .single();
+  if (aErr || !area) return ERR_GENERIC;
+  const projects = area.projects as unknown as
+    | { organization_id: string }
+    | { organization_id: string }[]
+    | null;
+  const orgId = (Array.isArray(projects) ? projects[0] : projects)
+    ?.organization_id;
+  if (!orgId) return ERR_GENERIC;
+
+  const { data: setting, error: vErr } = await supabase
+    .from('vision_settings')
+    .select('model_id, free_only')
+    .eq('organization_id', orgId)
+    .maybeSingle();
+  if (vErr) return ERR_GENERIC;
+  if (!setting) {
+    return { error: 'Administrator nie wybrał jeszcze modelu AI.' };
+  }
+
+  const { data: photoRows, error: phErr } = await supabase
+    .from('photos')
+    .select('id')
+    .eq('area_id', areaId)
+    .order('id')
+    .limit(2000);
+  if (phErr) return ERR_GENERIC;
+  const photoIds = (photoRows ?? []).map((p) => p.id as string);
+  const total = photoIds.length;
+
+  const done = new Set<string>();
+  for (let i = 0; i < photoIds.length; i += 200) {
+    const { data: sugRows } = await supabase
+      .from('photo_suggestions')
+      .select('photo_id')
+      .in('photo_id', photoIds.slice(i, i + 200));
+    for (const s of sugRows ?? []) done.add(s.photo_id as string);
+  }
+  const pending = photoIds.filter((id) => !done.has(id));
+  const batch = pending.slice(0, Math.max(1, Math.min(10, limit)));
+
+  let processed = 0;
+  let failed = 0;
+  for (const id of batch) {
+    try {
+      const blob = await readPhoto(supabase, id);
+      if (!blob) {
+        failed++;
+        continue;
+      }
+      let suggestion: Suggestion;
+      try {
+        suggestion = await analyzeImage(
+          blob,
+          setting.model_id,
+          setting.free_only,
+        );
+      } catch (e) {
+        if (e instanceof RouterError && e.sharedPool) {
+          await sleep(8000);
+          suggestion = await analyzeImage(
+            blob,
+            setting.model_id,
+            setting.free_only,
+          );
+        } else {
+          throw e;
+        }
+      }
+      const { error: uErr } = await supabase
+        .from('photo_suggestions')
+        .upsert(
+          {
+            photo_id: id,
+            model: suggestion.model,
+            body: suggestion.text,
+            verdict: suggestion.verdict,
+            analyzed_at: new Date().toISOString(),
+          },
+          { onConflict: 'photo_id' },
+        );
+      if (uErr) failed++;
+      else processed++;
+    } catch {
+      failed++;
+    }
+  }
+
+  return {
+    processed,
+    failed,
+    remaining: pending.length - processed,
+    total,
+  };
 }

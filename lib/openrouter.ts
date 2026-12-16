@@ -1,9 +1,12 @@
 import sharp from 'sharp';
 
 export type VisionModel = { id: string; name: string; free: boolean };
-export type Suggestion = { model: string; text: string };
+export type AiVerdict = 'ok' | 'warn' | 'unclear';
+export type Suggestion = { model: string; text: string; verdict: AiVerdict | null };
 
-export class RouterError extends Error {}
+export class RouterError extends Error {
+  sharedPool = false;
+}
 
 const endpoint = 'https://openrouter.ai/api/v1';
 const prompt = `Pomagasz kontrolerowi dokumentacji budowy sieci światłowodowej.
@@ -13,7 +16,12 @@ Podaj: 1. Co widać i czy zdjęcie jest czytelne. 2. Widoczne szczegóły istotn
 łata, próba zagęszczenia, przyłącze do domu lub szafka). 3. Co musi sprawdzić kontroler.
 Jeśli czegoś nie da się odczytać, napisz to. Nie utożsamiaj braku w kadrze z brakiem na budowie.
 Nie zgaduj wymiarów, numeru rurki, zgodności z planem ani spełnienia norm dziennych.
-Nie przepisuj danych osobowych, adresów ani tablic rejestracyjnych. Nie wydawaj decyzji odbiorowej.`;
+Nie przepisuj danych osobowych, adresów ani tablic rejestracyjnych. Nie wydawaj decyzji odbiorowej.
+Zakończ osobną linią w dokładnym formacie:
+WERDYKT: OK | UWAGA | NIEODCZYTALNE
+OK — zdjęcie czytelne i kompletne do kontroli.
+UWAGA — coś wymaga uwagi kontrolera (nieczytelność pola, podejrzany brak elementu, niepokojący szczegół).
+NIEODCZYTALNE — nie da się ocenić kluczowych treści ze zdjęcia.`;
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -56,11 +64,13 @@ async function request(path: string, options: RequestInit, timeout: number): Pro
       } catch {
         // Body unreadable — keep the generic message.
       }
-      throw new RouterError(
+      const err = new RouterError(
         sharedPool
           ? 'Wybrany model jest chwilowo przeciążony u dostawcy. Odczekaj chwilę albo wybierz inny model w panelu „Model AI”.'
           : 'Osiągnięto limit OpenRouter. Spróbuj później.',
       );
+      err.sharedPool = sharedPool;
+      throw err;
     }
     if (response.status === 401) throw new RouterError('Administrator musi sprawdzić klucz OpenRouter.');
     if (response.status === 402) throw new RouterError('OpenRouter wymaga doładowania konta.');
@@ -134,8 +144,20 @@ export async function analyzeImage(file: Blob, modelId: string, freeOnly: boolea
       !choice.message.content.trim() || choice.message.content.length > 3000) {
     throw new RouterError('Model nie zwrócił kompletnej sugestii. Poprzedni wynik pozostaje bez zmian.');
   }
+  const text = choice.message.content.trim();
+  // Structured verdict on the last line; stripped from the stored body.
+  const vm = /WERDYKT:\s*(OK|UWAGA|NIEODCZYTALNE)\s*$/i.exec(text);
+  const verdict: AiVerdict | null = !vm
+    ? null
+    : vm[1].toUpperCase() === 'OK'
+      ? 'ok'
+      : vm[1].toUpperCase() === 'UWAGA'
+        ? 'warn'
+        : 'unclear';
+  const body = (vm ? text.slice(0, vm.index).trim() : text) || text;
   return {
     model: typeof response.model === 'string' && response.model ? response.model : selected.id,
-    text: choice.message.content.trim(),
+    text: body,
+    verdict,
   };
 }

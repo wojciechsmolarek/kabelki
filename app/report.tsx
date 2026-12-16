@@ -8,7 +8,7 @@ import {
   type Photo,
 } from '@/lib/inspection';
 import { key as addressKey, streetOf } from '@/lib/matching';
-import { statusMeta, statusOf } from './queue';
+import { aiVerdictMeta, statusMeta, statusOf } from './queue';
 
 function nrOf(area: Area, photo: Photo): number {
   const i = area.photos.indexOf(photo);
@@ -46,6 +46,9 @@ function Row({ area, photo }: { area: Area; photo: Photo }) {
           <meta.Icon className="size-3.5 shrink-0" aria-hidden="true" />
           {statusLabels[status]}
         </span>
+      </td>
+      <td className={`py-2 pr-3 text-sm font-medium ${photo.aiVerdict ? aiVerdictMeta[photo.aiVerdict].className : 'text-ink-soft'}`}>
+        {photo.aiVerdict ? aiVerdictMeta[photo.aiVerdict].label : '—'}
       </td>
       <td className="py-2 pr-3 text-sm text-ink-soft [overflow-wrap:anywhere]">
         {photo.review?.reviewer || photo.review?.reviewedAt
@@ -274,6 +277,7 @@ export function Report({
                   <th className="py-2 pr-3 font-medium">Adres</th>
                   <th className="py-2 pr-3 font-medium">Kategoria</th>
                   <th className="py-2 pr-3 font-medium">Status</th>
+                  <th className="py-2 pr-3 font-medium">AI</th>
                   <th className="py-2 pr-3 font-medium">Sprawdził</th>
                   <th className="py-2 font-medium">Uwaga</th>
                 </tr>

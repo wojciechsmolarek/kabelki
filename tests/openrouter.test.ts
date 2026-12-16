@@ -50,7 +50,11 @@ test('a single resized image without EXIF is sent, with no paid fallback or impl
     sent.push(String(options?.body));
     return Response.json({ model: free.id, choices: [{ finish_reason: 'stop', message: { content: ' Łata ' } }] });
   };
-  assert.deepEqual(await analyzeImage(file, free.id, true), { model: free.id, text: 'Łata' });
+  assert.deepEqual(await analyzeImage(file, free.id, true), {
+    model: free.id,
+    text: 'Łata',
+    verdict: null,
+  });
   assert.equal(sent.length, 1);
   const body = JSON.parse(sent[0]);
   assert.equal(body.model, free.id);
@@ -61,6 +65,25 @@ test('a single resized image without EXIF is sent, with no paid fallback or impl
   assert.equal(output.width, 1280);
   assert.equal(output.height, 640);
   assert.equal(output.exif, undefined);
+});
+
+test('verdict line is parsed into a triage flag and stripped from the body', async () => {
+  process.env.OPENROUTER_API_KEY = 'test';
+  const input = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'blue' } })
+    .jpeg().toBuffer();
+  const file = new Blob([new Uint8Array(input)], { type: 'image/jpeg' });
+  globalThis.fetch = async (url) => {
+    if (String(url).includes('/models?')) return Response.json({ data: [free] });
+    return Response.json({
+      model: free.id,
+      choices: [{ finish_reason: 'stop', message: { content: 'Opis łaty.\nWERDYKT: UWAGA' } }],
+    });
+  };
+  assert.deepEqual(await analyzeImage(file, free.id, true), {
+    model: free.id,
+    text: 'Opis łaty.',
+    verdict: 'warn',
+  });
 });
 
 test('rate limit does not leak upstream response details', async () => {

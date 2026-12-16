@@ -19,8 +19,37 @@ export function statusOf(photo: Photo): Status {
   return photo.review?.status ?? 'pending';
 }
 
-const filters: { value: Status | 'all'; label: string }[] = [
+export type QueueFilter = Status | 'all' | 'ai_warn' | 'ai_ok' | 'ai_none';
+
+export const aiVerdictMeta: Record<
+  NonNullable<Photo['aiVerdict']>,
+  { label: string; className: string; dot: string; chip: string }
+> = {
+  ok: {
+    label: 'AI: bez uwag',
+    className: 'text-ok',
+    dot: 'bg-ok',
+    chip: 'border-ok/40 bg-ok/10',
+  },
+  warn: {
+    label: 'AI: wymaga uwagi',
+    className: 'text-warn',
+    dot: 'bg-warn',
+    chip: 'border-warn/40 bg-warn/10',
+  },
+  unclear: {
+    label: 'AI: nieodczytywalne',
+    className: 'text-info',
+    dot: 'bg-info',
+    chip: 'border-info/40 bg-info/10',
+  },
+};
+
+const filters: { value: QueueFilter; label: string }[] = [
   { value: 'all', label: 'Wszystkie' },
+  { value: 'ai_warn', label: 'AI: do uwagi' },
+  { value: 'ai_ok', label: 'AI: bez uwag' },
+  { value: 'ai_none', label: 'AI: bez analizy' },
   { value: 'pending', label: 'Do sprawdzenia' },
   { value: 'ok', label: 'Zgodne' },
   { value: 'missing', label: 'Do uzupełnienia' },
@@ -45,8 +74,8 @@ export function Queue({
   onSelect: (id: string) => void;
   query: string;
   onQuery: (q: string) => void;
-  filter: Status | 'all';
-  onFilter: (f: Status | 'all') => void;
+  filter: QueueFilter;
+  onFilter: (f: QueueFilter) => void;
   synthetic: boolean;
 }) {
   return (
@@ -71,8 +100,8 @@ export function Queue({
         </label>
         <select
           value={filter}
-          onChange={(e) => onFilter(e.target.value as Status | 'all')}
-          aria-label="Filtruj po statusie"
+          onChange={(e) => onFilter(e.target.value as QueueFilter)}
+          aria-label="Filtruj po statusie lub werdykcie AI"
           className="h-11 w-full rounded-md border border-hairline bg-paper px-3 text-sm focus-visible:border-cobalt"
         >
           {filters.map((f) => (
@@ -99,7 +128,7 @@ export function Queue({
                 type="button"
                 onClick={() => onSelect(photo.id)}
                 aria-current={selected}
-                aria-label={`${photo.nr ? `nr ${photo.nr} · ` : ''}${photo.address}, ${photo.category}, ${statusLabels[status]}`}
+                aria-label={`${photo.nr ? `nr ${photo.nr} · ` : ''}${photo.address}, ${photo.category}, ${statusLabels[status]}${photo.aiVerdict ? `, ${aiVerdictMeta[photo.aiVerdict].label}` : ''}`}
                 className={`flex min-h-14 w-full items-center gap-3 border-b border-hairline px-3 py-2 text-left transition-colors focus-visible:bg-cobalt-wash ${
                   selected ? 'bg-cobalt-wash' : 'hover:bg-paper'
                 }`}
@@ -126,6 +155,13 @@ export function Queue({
                     {photo.category}
                   </span>
                 </span>
+                {photo.aiVerdict && (
+                  <span
+                    title={aiVerdictMeta[photo.aiVerdict].label}
+                    aria-hidden="true"
+                    className={`size-2 shrink-0 rounded-full ${aiVerdictMeta[photo.aiVerdict].dot}`}
+                  />
+                )}
                 <span
                   className={`flex shrink-0 items-center gap-1 text-[11px] font-medium ${meta.className}`}
                 >

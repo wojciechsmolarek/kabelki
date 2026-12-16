@@ -14,6 +14,8 @@ export type Decision = {
   reviewedAt?: string;
 };
 
+export type AiVerdict = 'ok' | 'warn' | 'unclear';
+
 export type Photo = {
   id: string;
   address: string;
@@ -25,6 +27,7 @@ export type Photo = {
   depthCm?: number;
   crossing?: boolean;
   review?: Decision;
+  aiVerdict?: AiVerdict;
 };
 
 export type PlanEntry = {

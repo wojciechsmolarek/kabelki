@@ -1,10 +1,13 @@
 'use client';
 
 import { LoaderCircle, ScanEye, X } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Suggestion, VisionModel } from '@/lib/openrouter';
 import type { Area, Photo } from '@/lib/inspection';
+import { aiVerdictMeta } from './queue';
 import {
+  analyzeAreaBatch,
   analyzePhoto,
   getModels,
   getVision,
@@ -160,6 +163,13 @@ function RealBody({
   const [choice, setChoice] = useState('');
   const [savingSettings, setSavingSettings] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const router = useRouter();
+  const [batchRunning, setBatchRunning] = useState(false);
+  const [batch, setBatch] = useState<{
+    done: number;
+    failed: number;
+    total: number;
+  } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -245,6 +255,33 @@ function RealBody({
     }
   }, [setting, unsaved, photo.id]);
 
+  const analyzeArea = useCallback(async () => {
+    if (!setting || unsaved || batchRunning) return;
+    setBatchRunning(true);
+    setError(null);
+    let done = 0;
+    let failed = 0;
+    let total = area.photos.length;
+    setBatch({ done, failed, total });
+    try {
+      for (;;) {
+        const r = await analyzeAreaBatch(area.id, 3);
+        if (isErr(r)) {
+          setError(r.error);
+          break;
+        }
+        total = r.total;
+        done += r.processed;
+        failed += r.failed;
+        setBatch({ done, failed, total });
+        if (r.remaining <= 0 || r.processed === 0) break;
+      }
+    } finally {
+      setBatchRunning(false);
+      router.refresh();
+    }
+  }, [setting, unsaved, batchRunning, area.id, area.photos.length, router]);
+
   if (loading) {
     return (
       <p className="flex items-center gap-2 text-sm text-ink-soft">
@@ -315,6 +352,13 @@ function RealBody({
           <p className="text-xs font-medium uppercase tracking-wide text-ink-soft">
             Sugestia AI · {suggestion.model}
           </p>
+          {suggestion.verdict && (
+            <span
+              className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${aiVerdictMeta[suggestion.verdict].chip} ${aiVerdictMeta[suggestion.verdict].className}`}
+            >
+              {aiVerdictMeta[suggestion.verdict].label}
+            </span>
+          )}
           <p className="mt-1 text-sm leading-6 [overflow-wrap:anywhere]">
             {suggestion.text}
           </p>
@@ -354,6 +398,45 @@ function RealBody({
           Masz niezapisane zmiany modelu — najpierw zapisz model organizacji.
         </p>
       )}
+
+      <div className="mt-5 border-t border-hairline pt-4">
+        <p className="text-xs font-medium uppercase tracking-wide text-ink-soft">
+          Analiza całego rejonu
+        </p>
+        {batch && (
+          <p className="mt-2 text-sm text-ink-soft" role="status">
+            Przeanalizowano {batch.done} / {batch.total}
+            {batch.failed > 0 && ` · błędów: ${batch.failed}`}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={analyzeArea}
+          disabled={
+            batchRunning ||
+            analyzing ||
+            savingSettings ||
+            !configured ||
+            !setting ||
+            unsaved
+          }
+          className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {batchRunning ? (
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <ScanEye className="size-4" aria-hidden="true" />
+          )}
+          {batchRunning
+            ? 'Analizuję rejon…'
+            : `Analizuj rejon (${area.photos.length})`}
+        </button>
+        <p className="mt-2 text-center text-[11px] leading-4 text-ink-soft">
+          AI oznaczy każde zdjęcie werdyktem — pozycje wymagające uwagi
+          znajdziesz filtrem „AI: do uwagi” w kolejce. Nie zamykaj okna podczas
+          analizy.
+        </p>
+      </div>
     </div>
   );
 }

@@ -104,6 +104,25 @@ export async function loadAreas(): Promise<Area[]> {
       .order('photo_id') as unknown as Builder<ReviewRow>,
   );
 
+  const suggestionRows = await paginate<{
+    photo_id: string;
+    verdict: 'ok' | 'warn' | 'unclear' | null;
+  }>(
+    () =>
+      supabase
+        .from('photo_suggestions')
+        .select('photo_id, verdict')
+        .order('photo_id') as unknown as Builder<{
+        photo_id: string;
+        verdict: 'ok' | 'warn' | 'unclear' | null;
+      }>,
+  );
+  const verdictByPhoto = new Map(
+    suggestionRows
+      .filter((r) => r.verdict)
+      .map((r) => [r.photo_id, r.verdict!] as const),
+  );
+
   const reviewableRows = await paginate<{ id: string }>(() =>
     supabase
       .from('reviewable_areas')
@@ -152,6 +171,7 @@ export async function loadAreas(): Promise<Area[]> {
       depthCm: p.depth_cm ?? undefined,
       crossing: p.crossing ?? undefined,
       review: reviewByPhoto.get(p.id),
+      aiVerdict: verdictByPhoto.get(p.id),
     };
     const list = photosByArea.get(p.area_id);
     if (list) list.push(photo);

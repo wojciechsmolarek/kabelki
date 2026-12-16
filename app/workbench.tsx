@@ -27,7 +27,7 @@ import { saveReview, signOut } from './actions';
 import { AdminPanel } from './admin-panel';
 import { DecisionPanel, type Draft } from './decision-panel';
 import { Logo } from './logo';
-import { Queue, statusMeta, statusOf } from './queue';
+import { Queue, statusMeta, statusOf, type QueueFilter } from './queue';
 import { Report } from './report';
 import { VisionPanel } from './vision-panel';
 
@@ -131,7 +131,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
   const [areaId, setAreaId] = useState(areas[0]?.id ?? '');
   const [view, setView] = useState<'work' | 'report'>('work');
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<Status | 'all'>('all');
+  const [filter, setFilter] = useState<QueueFilter>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
@@ -197,13 +197,23 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return mergedPhotos.filter(
-      (p) =>
-        (filter === 'all' || statusOf(p) === filter) &&
+    return mergedPhotos.filter((p) => {
+      const match =
+        filter === 'all' ||
+        (filter === 'ai_warn'
+          ? p.aiVerdict === 'warn' || p.aiVerdict === 'unclear'
+          : filter === 'ai_ok'
+            ? p.aiVerdict === 'ok'
+            : filter === 'ai_none'
+              ? p.aiVerdict == null
+              : statusOf(p) === filter);
+      return (
+        match &&
         (!q ||
           p.address.toLowerCase().includes(q) ||
-          p.category.toLowerCase().includes(q)),
-    );
+          p.category.toLowerCase().includes(q))
+      );
+    });
   }, [mergedPhotos, query, filter]);
 
   const current = filtered.find((p) => p.id === selectedId) ?? filtered[0] ?? null;
