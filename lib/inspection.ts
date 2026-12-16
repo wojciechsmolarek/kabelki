@@ -7,7 +7,12 @@ export const statusLabels = {
 } as const;
 
 export type Status = keyof typeof statusLabels;
-export type Decision = { status: Exclude<Status, "pending">; note: string };
+export type Decision = {
+  status: Exclude<Status, "pending">;
+  note: string;
+  reviewer?: string;
+  reviewedAt?: string;
+};
 
 export type Photo = {
   id: string;

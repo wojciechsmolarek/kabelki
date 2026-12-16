@@ -71,8 +71,10 @@ interface PhotoRow {
 
 interface ReviewRow {
   photo_id: string;
+  reviewer_id: string;
   decision: Decision['status'];
   note: string | null;
+  updated_at: string;
 }
 
 export async function loadAreas(): Promise<Area[]> {
@@ -97,7 +99,7 @@ export async function loadAreas(): Promise<Area[]> {
   const reviewRows = await paginate<ReviewRow>(() =>
     supabase
       .from('reviews')
-      .select('photo_id, decision, note')
+      .select('photo_id, reviewer_id, decision, note, updated_at')
       .order('photo_id') as unknown as Builder<ReviewRow>,
   );
 
@@ -117,8 +119,23 @@ export async function loadAreas(): Promise<Area[]> {
   );
   const adminOf = new Set(adminRows.map((r) => r.organization_id));
 
+  const { data: profileRows } = (await supabase.rpc('org_member_profiles')) as {
+    data: { user_id: string; email: string }[] | null;
+  };
+  const emailByUser = new Map(
+    (profileRows ?? []).map((r) => [r.user_id, r.email] as const),
+  );
+
   const reviewByPhoto = new Map<string, Decision>(
-    reviewRows.map((r) => [r.photo_id, { status: r.decision, note: r.note ?? '' }]),
+    reviewRows.map((r) => [
+      r.photo_id,
+      {
+        status: r.decision,
+        note: r.note ?? '',
+        reviewer: emailByUser.get(r.reviewer_id),
+        reviewedAt: r.updated_at,
+      },
+    ]),
   );
 
   const photosByArea = new Map<string, Photo[]>();

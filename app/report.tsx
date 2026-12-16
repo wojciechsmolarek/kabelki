@@ -14,6 +14,18 @@ function nrOf(area: Area, photo: Photo): number {
   return i >= 0 ? i + 1 : 0;
 }
 
+function formatStamp(iso: string | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime())
+    ? ''
+    : d.toLocaleString('pl-PL', {
+        dateStyle: 'short',
+        timeStyle: 'short',
+        timeZone: 'Europe/Berlin',
+      });
+}
+
 function Row({ area, photo }: { area: Area; photo: Photo }) {
   const status = statusOf(photo);
   const meta = statusMeta[status];
@@ -33,6 +45,13 @@ function Row({ area, photo }: { area: Area; photo: Photo }) {
           <meta.Icon className="size-3.5 shrink-0" aria-hidden="true" />
           {statusLabels[status]}
         </span>
+      </td>
+      <td className="py-2 pr-3 text-sm text-ink-soft [overflow-wrap:anywhere]">
+        {photo.review?.reviewer || photo.review?.reviewedAt
+          ? [photo.review.reviewer, formatStamp(photo.review.reviewedAt)]
+              .filter(Boolean)
+              .join(' · ')
+          : '—'}
       </td>
       <td className="py-2 text-sm text-ink-soft [overflow-wrap:anywhere]">
         {photo.review?.note || '—'}
@@ -75,6 +94,12 @@ export function Report({
   const missing = area.photos.filter((p) => statusOf(p) === 'missing');
   const fixes = area.photos.filter((p) => statusOf(p) === 'fix');
   const clarifies = area.photos.filter((p) => statusOf(p) === 'clarify');
+  const verified = area.photos.filter((p) => statusOf(p) === 'ok');
+  const controllers = [
+    ...new Set(
+      area.photos.map((p) => p.review?.reviewer).filter(Boolean) as string[],
+    ),
+  ];
   const generated = new Date().toLocaleString('pl-PL', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -150,6 +175,8 @@ export function Report({
           </dl>
           <p className="mt-2 text-xs text-ink-soft">
             Skontrolowano {summary.reviewed} z {summary.total} zdjęć.
+            {controllers.length > 0 &&
+              ` Kontrolerzy: ${controllers.join(', ')}.`}
           </p>
         </section>
 
@@ -180,6 +207,31 @@ export function Report({
           </section>
         )}
 
+        {verified.length > 0 && (
+          <section className="mt-6">
+            <h2 className="font-display text-sm font-semibold uppercase tracking-wide text-ok">
+              Zweryfikowane — zgodne ({verified.length})
+            </h2>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+              {verified.map((p) => (
+                <li key={p.id}>
+                  <span className="text-ink-soft">{nrOf(area, p)}.</span>{' '}
+                  <span className="font-medium">{p.address}</span>{' '}
+                  <span className="text-ink-soft">· {p.category}</span>
+                  {(p.review?.reviewer || p.review?.reviewedAt) && (
+                    <span className="text-ink-soft">
+                      {' '}— sprawdził{' '}
+                      {[p.review?.reviewer, formatStamp(p.review?.reviewedAt)]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+
         <section className="mt-6">
           <h2 className="font-display text-sm font-semibold uppercase tracking-wide">
             Rejestr zdjęć
@@ -192,6 +244,7 @@ export function Report({
                   <th className="py-2 pr-3 font-medium">Adres</th>
                   <th className="py-2 pr-3 font-medium">Kategoria</th>
                   <th className="py-2 pr-3 font-medium">Status</th>
+                  <th className="py-2 pr-3 font-medium">Sprawdził</th>
                   <th className="py-2 font-medium">Uwaga</th>
                 </tr>
               </thead>
@@ -205,6 +258,10 @@ export function Report({
         </section>
 
         <footer className="mt-8 border-t border-hairline pt-3 text-[11px] leading-5 text-ink-soft">
+          <p className="mb-3 text-sm text-ink">
+            Sporządził(a): ____________________________________ &nbsp; Data:
+            ______________
+          </p>
           Dokument roboczy generowany lokalnie w aplikacji Kabelki · Instatel.
           Nie stanowi protokołu odbioru ani dowodu wykonania.
           {demo && ' Zawiera wyłącznie dane demonstracyjne.'}

@@ -62,7 +62,7 @@ async function denied(fn: () => Promise<unknown>): Promise<boolean> {
 before(async () => {
   await db.exec(`
     create schema auth;
-    create table auth.users (id uuid primary key);
+    create table auth.users (id uuid primary key, email text);
     create or replace function auth.uid() returns uuid
       language sql stable as $$ select nullif(current_setting('kabelki.uid', true), '')::uuid $$;
     create schema storage;
@@ -122,6 +122,18 @@ before(async () => {
     'utf8',
   );
   await db.exec(sql5);
+
+  const sql6 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0006_reviewer_profiles.sql',
+    ),
+    'utf8',
+  );
+  await db.exec(sql6);
 
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.

@@ -44,7 +44,24 @@ async function request(path: string, options: RequestInit, timeout: number): Pro
     const response = await fetch(`${endpoint}/${path}`, {
       ...options, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(timeout),
     });
-    if (response.status === 429) throw new RouterError('Osiągnięto limit OpenRouter. Spróbuj później.');
+    if (response.status === 429) {
+      // Distinguish our account quota from the shared upstream pool of a
+      // free model — the latter clears on retry or another model choice.
+      let sharedPool = false;
+      try {
+        const body: unknown = await response.json();
+        sharedPool =
+          record(body) && record(body.error) && record(body.error.metadata) &&
+          body.error.metadata.limit_source === 'upstream_provider_shared_pool';
+      } catch {
+        // Body unreadable — keep the generic message.
+      }
+      throw new RouterError(
+        sharedPool
+          ? 'Wybrany model jest chwilowo przeciążony u dostawcy. Odczekaj chwilę albo wybierz inny model w panelu „Model AI”.'
+          : 'Osiągnięto limit OpenRouter. Spróbuj później.',
+      );
+    }
     if (response.status === 401) throw new RouterError('Administrator musi sprawdzić klucz OpenRouter.');
     if (response.status === 402) throw new RouterError('OpenRouter wymaga doładowania konta.');
     if (!response.ok) throw new RouterError('OpenRouter nie obsłużył żądania. Sprawdź dostępność modelu i ustawienia prywatności.');
