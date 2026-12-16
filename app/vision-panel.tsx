@@ -232,15 +232,6 @@ function RealBody({
 
   const analyze = useCallback(async () => {
     if (!setting || unsaved) return;
-    const model = models?.find((m) => m.id === setting.modelId);
-    const paid = model ? !model.free : true;
-    const msg =
-      `Zdjęcie zostanie wysłane jako pomniejszona kopia do OpenRouter i wybranego modelu zewnętrznego „${setting.modelId}” (serwery mogą być poza UE). ` +
-      (paid
-        ? 'Analiza może generować koszty na koncie organizacji. '
-        : 'Darmowy model może wykorzystać zdjęcie do treningu. ') +
-      'Dotychczasowa sugestia zostanie nadpisana. Kontynuować?';
-    if (!window.confirm(msg)) return;
     setAnalyzing(true);
     setError(null);
     try {
@@ -252,7 +243,7 @@ function RealBody({
     } finally {
       setAnalyzing(false);
     }
-  }, [setting, unsaved, models, photo.id]);
+  }, [setting, unsaved, photo.id]);
 
   if (loading) {
     return (
