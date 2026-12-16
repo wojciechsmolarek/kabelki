@@ -151,22 +151,24 @@ export async function linkProject(
     .maybeSingle();
   if (dup) return { error: 'Ten projekt DeepUp jest już podłączony.' };
 
-  const { data: project, error: pErr } = await supabase
+  // Pre-generated id avoids INSERT ... RETURNING; select policies evaluate
+  // parent foreign keys, but not requesting the row back keeps this path
+  // independent of RETURNING semantics entirely.
+  const projectId = crypto.randomUUID();
+  const { error: pErr } = await supabase
     .from('projects')
-    .insert({ organization_id: orgId, name: found.name })
-    .select('id')
-    .single();
-  if (pErr || !project) {
+    .insert({ id: projectId, organization_id: orgId, name: found.name });
+  if (pErr) {
     return { error: 'Nie udało się utworzyć projektu.' };
   }
 
   const { error: lErr } = await supabase.from('project_links').insert({
-    project_id: project.id,
+    project_id: projectId,
     deepup_id: deepupId,
   });
   if (lErr) return { error: 'Projekt utworzony, ale linka nie zapisano.' };
 
-  return { ok: true, projectId: project.id };
+  return { ok: true, projectId };
 }
 
 export interface SyncResult {

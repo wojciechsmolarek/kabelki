@@ -91,6 +91,26 @@ before(async () => {
   );
   await db.exec(sql2);
 
+  const sql3 = readFileSync(
+    join(import.meta.dirname, '..', 'supabase', 'migrations', '0003_deepup.sql'),
+    'utf8',
+  )
+    .replace(/extensions\.geometry\(Point,\s*4326\)/, 'text')
+    .replace(/create index photos_geom_gix.*\n/, '');
+  await db.exec(sql3);
+
+  const sql4 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0004_returning_policies.sql',
+    ),
+    'utf8',
+  );
+  await db.exec(sql4);
+
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.
   const bootstrap = readFileSync(
@@ -168,6 +188,37 @@ test('read scope per role', async () => {
     assert.equal((await q('select id from public.areas')).length, 0);
     assert.equal((await q('select id from public.photos')).length, 0);
     assert.equal((await q('select photo_id from public.reviews')).length, 0);
+  });
+});
+
+test('admin insert ... returning works (pending-row policies)', async () => {
+  await asUser(U.admin, async () => {
+    const p = await q(
+      `insert into public.projects (organization_id, name) values ('${ORG1}','__tmp__') returning id`,
+    );
+    assert.equal(p.length, 1);
+    const a = await q(
+      `insert into public.areas (project_id, name) values ('${p[0].id}','__tmp__') returning id`,
+    );
+    assert.equal(a.length, 1);
+    const ph = await q(
+      `insert into public.photos (area_id, object_path) values ('${a[0].id}','__tmp__.jpg') returning id`,
+    );
+    assert.equal(ph.length, 1);
+  });
+  await db.exec(
+    `delete from public.photos where object_path='__tmp__.jpg';
+     delete from public.areas where name='__tmp__';
+     delete from public.projects where name='__tmp__';`,
+  );
+  await asUser(U.ctrl, async () => {
+    assert.ok(
+      await denied(() =>
+        q(
+          `insert into public.projects (organization_id, name) values ('${ORG1}','__tmp2__')`,
+        ),
+      ),
+    );
   });
 });
 
