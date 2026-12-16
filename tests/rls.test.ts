@@ -111,6 +111,18 @@ before(async () => {
   );
   await db.exec(sql4);
 
+  const sql5 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0005_photo_update_policy.sql',
+    ),
+    'utf8',
+  );
+  await db.exec(sql5);
+
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.
   const bootstrap = readFileSync(
@@ -205,9 +217,20 @@ test('admin insert ... returning works (pending-row policies)', async () => {
       `insert into public.photos (area_id, object_path) values ('${a[0].id}','__tmp__.jpg') returning id`,
     );
     assert.equal(ph.length, 1);
+    // Upsert also exercises the update policy's WITH CHECK on proposed rows.
+    const up = await q(
+      `insert into public.photos (area_id, object_path) values ('${A1}','__up__.jpg')
+       on conflict (object_path) do update set category='x' returning id`,
+    );
+    assert.equal(up.length, 1);
+    const up2 = await q(
+      `insert into public.photos (area_id, object_path) values ('${A1}','__up__.jpg')
+       on conflict (object_path) do update set category='y' returning id`,
+    );
+    assert.equal(up2.length, 1);
   });
   await db.exec(
-    `delete from public.photos where object_path='__tmp__.jpg';
+    `delete from public.photos where object_path in ('__tmp__.jpg','__up__.jpg');
      delete from public.areas where name='__tmp__';
      delete from public.projects where name='__tmp__';`,
   );
