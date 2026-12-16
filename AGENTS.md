@@ -2,7 +2,7 @@
 
 ## Uwierzytelnianie
 - Token endpoint: `https://keycloak-u6430.vm.elestio.app/realms/deepup-production/protocol/openid-connect/token`
-- Flow: OAuth2 `client_credentials` (client_id i client_secret na zrzucie `api.jpeg` w repo)
+- Flow: OAuth2 `client_credentials` (client_id i client_secret w `.env.local` jako `DEEPUP_CLIENT_ID`/`DEEPUP_CLIENT_SECRET` — nie commitować)
 - Token Bearer ważny 300 s, scope: `profile email`
 
 ## Endpointy API (bazowy URL: `https://api.deepup.io`)
