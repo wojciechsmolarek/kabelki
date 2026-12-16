@@ -1,8 +1,15 @@
 'use client';
 
-import { CloudDownload, LoaderCircle, RefreshCcw, X } from 'lucide-react';
+import {
+  CloudDownload,
+  LoaderCircle,
+  RefreshCcw,
+  ScanEye,
+  X,
+} from 'lucide-react';
 import { useRouter } from 'next/navigation';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { VisionModel } from '@/lib/openrouter';
 import {
   discoverProjects,
   linkProject,
@@ -12,12 +19,203 @@ import {
   syncPlan,
   type Discovery,
 } from './admin-actions';
+import { getModels, getOrgVision, setVision } from './vision-actions';
 
 type Err = { error: string };
 const isErr = (v: unknown): v is Err =>
   typeof v === 'object' && v !== null && 'error' in v;
 
-function Body() {
+function ModelPicker({
+  models,
+  value,
+  onChange,
+  freeOnly,
+  onFreeOnly,
+  query,
+  onQuery,
+  disabled,
+}: {
+  models: VisionModel[];
+  value: string;
+  onChange: (id: string) => void;
+  freeOnly: boolean;
+  onFreeOnly: (v: boolean) => void;
+  query: string;
+  onQuery: (q: string) => void;
+  disabled: boolean;
+}) {
+  const q = query.trim().toLowerCase();
+  const eligible = models.filter(
+    (m) =>
+      (!freeOnly || m.free) &&
+      (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase() === q),
+  );
+  return (
+    <fieldset disabled={disabled} className="mt-3 grid min-w-0 gap-2">
+      <label className="flex min-h-11 items-center gap-2 rounded-md border border-hairline bg-paper px-3 text-sm">
+        <input
+          type="checkbox"
+          checked={freeOnly}
+          onChange={(e) => onFreeOnly(e.target.checked)}
+          className="size-4 accent-cobalt"
+        />
+        Tylko bezpłatne
+      </label>
+      <input
+        type="search"
+        value={query}
+        onChange={(e) => onQuery(e.target.value)}
+        placeholder="Szukaj nazwy lub dokładnego ID…"
+        aria-label="Szukaj modelu"
+        className="h-11 w-full rounded-md border border-hairline bg-paper px-3 text-sm focus-visible:border-cobalt"
+      />
+      {eligible.length === 0 ? (
+        <p className="text-sm text-ink-soft">
+          Brak modeli spełniających kryteria.
+        </p>
+      ) : (
+        <select
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          aria-label="Wybierz model"
+          className="h-11 w-full min-w-0 rounded-md border border-hairline bg-paper px-2 text-sm focus-visible:border-cobalt"
+        >
+          <option value="">— wybierz model —</option>
+          {eligible.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name} · {m.id}
+              {m.free ? '' : ' · płatny'}
+            </option>
+          ))}
+        </select>
+      )}
+    </fieldset>
+  );
+}
+
+function ModelSection({ organizationId }: { organizationId: string }) {
+  const [models, setModels] = useState<VisionModel[] | null>(null);
+  const [setting, setSetting] = useState<{
+    modelId: string;
+    freeOnly: boolean;
+  } | null>(null);
+  const [freeOnly, setFreeOnly] = useState(true);
+  const [query, setQuery] = useState('');
+  const [choice, setChoice] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    Promise.all([getOrgVision(organizationId), getModels()])
+      .then(([v, m]) => {
+        if (!alive) return;
+        if (isErr(v)) setErr(v.error);
+        else if (v.setting) {
+          setSetting(v.setting);
+          setFreeOnly(v.setting.freeOnly);
+          setChoice(v.setting.modelId);
+        }
+        if (isErr(m)) setErr((e) => e ?? m.error);
+        else setModels(m);
+      })
+      .catch(() => {
+        if (alive) setErr('Nie udało się wczytać ustawień modelu.');
+      });
+    return () => {
+      alive = false;
+    };
+  }, [organizationId]);
+
+  const q = query.trim().toLowerCase();
+  const chosen = models?.find((m) => m.id === choice) ?? null;
+  const chosenEligible =
+    chosen != null &&
+    (!freeOnly || chosen.free) &&
+    (!q || chosen.name.toLowerCase().includes(q) || chosen.id.toLowerCase() === q);
+  const dirty =
+    setting == null || choice !== setting.modelId || freeOnly !== setting.freeOnly;
+
+  const save = useCallback(async () => {
+    if (!chosen || !chosenEligible) return;
+    if (
+      !chosen.free &&
+      !window.confirm(
+        `Wybrany model „${chosen.id}” jest płatny — analiza każdego zdjęcia obciąży konto OpenRouter organizacji. Zapisać wybór?`,
+      )
+    ) {
+      return;
+    }
+    const protect = freeOnly || chosen.free;
+    setSaving(true);
+    setErr(null);
+    setSaved(false);
+    try {
+      const r = await setVision(organizationId, chosen.id, protect);
+      if (isErr(r)) setErr(r.error);
+      else {
+        setSetting({ modelId: chosen.id, freeOnly: protect });
+        setFreeOnly(protect);
+        setSaved(true);
+      }
+    } catch {
+      setErr('Nie udało się zapisać modelu. Spróbuj ponownie.');
+    } finally {
+      setSaving(false);
+    }
+  }, [chosen, chosenEligible, freeOnly, organizationId]);
+
+  return (
+    <section className="mt-5 border-t border-hairline pt-4">
+      <h3 className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-ink-soft">
+        <ScanEye className="size-4" aria-hidden="true" />
+        Model AI organizacji
+      </h3>
+      {err && (
+        <p role="alert" className="mt-2 text-sm text-danger">
+          {err}
+        </p>
+      )}
+      {saved && !dirty && (
+        <p className="mt-2 text-sm text-ok">Model zapisany dla organizacji.</p>
+      )}
+      {!models && !err && (
+        <p className="mt-3 flex items-center gap-2 text-sm text-ink-soft">
+          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          Wczytywanie katalogu…
+        </p>
+      )}
+      {models && (
+        <>
+          <ModelPicker
+            models={models}
+            value={choice}
+            onChange={setChoice}
+            freeOnly={freeOnly}
+            onFreeOnly={setFreeOnly}
+            query={query}
+            onQuery={setQuery}
+            disabled={saving}
+          />
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving || !chosenEligible || !dirty}
+            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:opacity-50"
+          >
+            {saving && (
+              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+            )}
+            Zapisz model dla organizacji
+          </button>
+        </>
+      )}
+    </section>
+  );
+}
+
+function Body({ organizationId }: { organizationId?: string }) {
   const router = useRouter();
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -347,11 +545,13 @@ function Body() {
           ))}
         </ul>
       )}
+
+      {organizationId && <ModelSection organizationId={organizationId} />}
     </div>
   );
 }
 
-export function AdminPanel() {
+export function AdminPanel({ organizationId }: { organizationId?: string }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [open, setOpen] = useState(false);
 
@@ -392,7 +592,9 @@ export function AdminPanel() {
             <X className="size-4" aria-hidden="true" />
           </button>
         </div>
-        <div className="pt-3">{open && <Body />}</div>
+        <div className="pt-3">
+          {open && <Body organizationId={organizationId} />}
+        </div>
       </dialog>
     </>
   );

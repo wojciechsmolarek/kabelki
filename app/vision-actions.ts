@@ -30,6 +30,33 @@ export async function getModels(): Promise<VisionModel[] | Err> {
   }
 }
 
+// Org-level model settings for the admin panel — no photo context needed.
+export async function getOrgVision(
+  organizationId: string,
+): Promise<{ setting: VisionSetting | null; configured: boolean } | Err> {
+  if (!supabaseConfigured() || !UUID_RE.test(organizationId)) {
+    return ERR_GENERIC;
+  }
+  const supabase = await createClient();
+  const {
+    data: { user },
+  } = await supabase.auth.getUser();
+  if (!user) return ERR_AUTH;
+
+  const { data: settingRow, error } = await supabase
+    .from('vision_settings')
+    .select('model_id, free_only')
+    .eq('organization_id', organizationId)
+    .maybeSingle();
+  if (error) return ERR_GENERIC;
+  return {
+    setting: settingRow
+      ? { modelId: settingRow.model_id, freeOnly: settingRow.free_only }
+      : null,
+    configured: Boolean(process.env.OPENROUTER_API_KEY),
+  };
+}
+
 export async function getVision(
   organizationId: string,
   photoId: string,

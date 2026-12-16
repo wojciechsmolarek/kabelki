@@ -52,6 +52,30 @@ async function paginate<T>(build: () => Builder<T>): Promise<T[]> {
   }
 }
 
+// Large tables: learn the count up front, then fetch every page in parallel
+// instead of ~16 sequential round-trips.
+async function paginateFast<T>(
+  build: () => Builder<T>,
+  count: () => PromiseLike<{
+    count: number | null;
+    error: { message: string } | null;
+  }>,
+): Promise<T[]> {
+  const { count: total } = await count();
+  if (total == null || total <= PAGE) return paginate(build);
+  const results = await Promise.all(
+    Array.from({ length: Math.ceil(total / PAGE) }, (_, i) =>
+      build().range(i * PAGE, i * PAGE + PAGE - 1),
+    ),
+  );
+  const rows: T[] = [];
+  for (const r of results) {
+    if (r.error) throw new Error(r.error.message);
+    rows.push(...(r.data ?? []));
+  }
+  return rows;
+}
+
 interface AreaRow {
   id: string;
   name: string;
@@ -81,69 +105,82 @@ interface ReviewRow {
 export async function loadAreas(): Promise<Area[]> {
   const supabase = await createClient();
 
-  const areaRows = await paginate<AreaRow>(() =>
-    supabase
-      .from('areas')
-      .select('id, name, projects(id, name, organization_id)')
-      .order('id') as unknown as Builder<AreaRow>,
-  );
-
-  const photoRows = await paginate<PhotoRow>(() =>
-    supabase
-      .from('photos')
-      .select(
-        'id, area_id, address, category, captured_at, expected_color, observed_color, depth_cm, crossing',
-      )
-      .order('id') as unknown as Builder<PhotoRow>,
-  );
-
-  const reviewRows = await paginate<ReviewRow>(() =>
-    supabase
-      .from('reviews')
-      .select('photo_id, reviewer_id, decision, note, updated_at')
-      .order('photo_id') as unknown as Builder<ReviewRow>,
-  );
-
-  const suggestionRows = await paginate<{
-    photo_id: string;
-    verdict: 'ok' | 'warn' | 'unclear' | null;
-  }>(
-    () =>
+  const [
+    areaRows,
+    photoRows,
+    reviewRows,
+    suggestionRows,
+    reviewableRows,
+    adminRows,
+    profileRes,
+  ] = await Promise.all([
+    paginate<AreaRow>(() =>
       supabase
-        .from('photo_suggestions')
-        .select('photo_id, verdict')
-        .order('photo_id') as unknown as Builder<{
-        photo_id: string;
-        verdict: 'ok' | 'warn' | 'unclear' | null;
-      }>,
-  );
+        .from('areas')
+        .select('id, name, projects(id, name, organization_id)')
+        .order('id') as unknown as Builder<AreaRow>,
+    ),
+    paginateFast<PhotoRow>(
+      () =>
+        supabase
+          .from('photos')
+          .select(
+            'id, area_id, address, category, captured_at, expected_color, observed_color, depth_cm, crossing',
+          )
+          .order('id') as unknown as Builder<PhotoRow>,
+      () =>
+        supabase
+          .from('photos')
+          .select('id', { count: 'exact', head: true }) as unknown as PromiseLike<{
+          count: number | null;
+          error: { message: string } | null;
+        }>,
+    ),
+    paginate<ReviewRow>(() =>
+      supabase
+        .from('reviews')
+        .select('photo_id, reviewer_id, decision, note, updated_at')
+        .order('photo_id') as unknown as Builder<ReviewRow>,
+    ),
+    paginate<{
+      photo_id: string;
+      verdict: 'ok' | 'warn' | 'unclear' | null;
+    }>(
+      () =>
+        supabase
+          .from('photo_suggestions')
+          .select('photo_id, verdict')
+          .order('photo_id') as unknown as Builder<{
+          photo_id: string;
+          verdict: 'ok' | 'warn' | 'unclear' | null;
+        }>,
+    ),
+    paginate<{ id: string }>(() =>
+      supabase
+        .from('reviewable_areas')
+        .select('id')
+        .order('id') as unknown as Builder<{ id: string }>,
+    ),
+    paginate<{ organization_id: string }>(() =>
+      supabase
+        .from('admin_organizations')
+        .select('organization_id')
+        .order('organization_id') as unknown as Builder<{ organization_id: string }>,
+    ),
+    supabase.rpc('org_member_profiles') as unknown as Promise<{
+      data: { user_id: string; email: string }[] | null;
+    }>,
+  ]);
+
   const verdictByPhoto = new Map(
     suggestionRows
       .filter((r) => r.verdict)
       .map((r) => [r.photo_id, r.verdict!] as const),
   );
-
-  const reviewableRows = await paginate<{ id: string }>(() =>
-    supabase
-      .from('reviewable_areas')
-      .select('id')
-      .order('id') as unknown as Builder<{ id: string }>,
-  );
   const reviewable = new Set(reviewableRows.map((r) => r.id));
-
-  const adminRows = await paginate<{ organization_id: string }>(() =>
-    supabase
-      .from('admin_organizations')
-      .select('organization_id')
-      .order('organization_id') as unknown as Builder<{ organization_id: string }>,
-  );
   const adminOf = new Set(adminRows.map((r) => r.organization_id));
-
-  const { data: profileRows } = (await supabase.rpc('org_member_profiles')) as {
-    data: { user_id: string; email: string }[] | null;
-  };
   const emailByUser = new Map(
-    (profileRows ?? []).map((r) => [r.user_id, r.email] as const),
+    (profileRes.data ?? []).map((r) => [r.user_id, r.email] as const),
   );
 
   const reviewByPhoto = new Map<string, Decision>(

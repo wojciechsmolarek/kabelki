@@ -427,7 +427,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
             </span>
           ) : (
             <div className="order-2 ml-auto flex items-center gap-2 sm:order-3 sm:ml-0">
-              <AdminPanel />
+              <AdminPanel organizationId={area.organizationId} />
               <form action={signOut}>
               <button
                 type="submit"

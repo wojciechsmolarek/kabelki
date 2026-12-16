@@ -11,23 +11,13 @@ import {
   analyzePhoto,
   getModels,
   getVision,
-  setVision,
 } from './vision-actions';
 
 type Err = { error: string };
 const isErr = (v: unknown): v is Err =>
   typeof v === 'object' && v !== null && 'error' in v;
 
-function ModelPicker({
-  models,
-  value,
-  onChange,
-  freeOnly,
-  onFreeOnly,
-  query,
-  onQuery,
-  disabled,
-}: {
+function DemoModelPicker({ models, value, onChange, freeOnly, onFreeOnly, query, onQuery }: {
   models: VisionModel[];
   value: string;
   onChange: (id: string) => void;
@@ -35,7 +25,6 @@ function ModelPicker({
   onFreeOnly: (v: boolean) => void;
   query: string;
   onQuery: (q: string) => void;
-  disabled: boolean;
 }) {
   const q = query.trim().toLowerCase();
   const eligible = models.filter(
@@ -44,7 +33,7 @@ function ModelPicker({
       (!q || m.name.toLowerCase().includes(q) || m.id.toLowerCase() === q),
   );
   return (
-    <fieldset disabled={disabled} className="mt-4 grid min-w-0 gap-2">
+    <fieldset className="mt-4 grid min-w-0 gap-2">
       <legend className="text-xs font-medium uppercase tracking-wide text-ink-soft">
         Model OpenRouter
       </legend>
@@ -125,7 +114,7 @@ function DemoBody() {
         </p>
       )}
       {models && (
-        <ModelPicker
+        <DemoModelPicker
           models={models}
           value={value}
           onChange={setValue}
@@ -133,7 +122,6 @@ function DemoBody() {
           onFreeOnly={setFreeOnly}
           query={query}
           onQuery={setQuery}
-          disabled={false}
         />
       )}
     </div>
@@ -150,18 +138,12 @@ function RealBody({
   const organizationId = area.organizationId ?? '';
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [models, setModels] = useState<VisionModel[] | null>(null);
   const [setting, setSetting] = useState<{
     modelId: string;
     freeOnly: boolean;
   } | null>(null);
   const [suggestion, setSuggestion] = useState<Suggestion | null>(null);
   const [configured, setConfigured] = useState(false);
-
-  const [freeOnly, setFreeOnly] = useState(true);
-  const [query, setQuery] = useState('');
-  const [choice, setChoice] = useState('');
-  const [savingSettings, setSavingSettings] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
   const router = useRouter();
   const [batchRunning, setBatchRunning] = useState(false);
@@ -174,22 +156,15 @@ function RealBody({
 
   useEffect(() => {
     let alive = true;
-    Promise.all([getVision(organizationId, photo.id), getModels()])
-      .then(([v, m]) => {
+    getVision(organizationId, photo.id)
+      .then((v) => {
         if (!alive) return;
         if (isErr(v)) setError(v.error);
         else {
           setSetting(v.setting);
           setSuggestion(v.suggestion);
           setConfigured(v.configured);
-          if (v.setting) {
-            setFreeOnly(v.setting.freeOnly);
-            setChoice(v.setting.modelId);
-          }
         }
-        if (isErr(m)) {
-          setError((e) => e ?? m.error);
-        } else setModels(m);
       })
       .catch(() => {
         if (alive) setError('Nie udało się wczytać panelu AI.');
@@ -202,47 +177,8 @@ function RealBody({
     };
   }, [organizationId, photo.id]);
 
-  const q = query.trim().toLowerCase();
-  const chosen = models?.find((m) => m.id === choice) ?? null;
-  // A hidden (filtered-out) selection must not count as a valid choice.
-  const chosenEligible =
-    chosen != null &&
-    (!freeOnly || chosen.free) &&
-    (!q || chosen.name.toLowerCase().includes(q) || chosen.id.toLowerCase() === q);
-  // Unsaved changes to model or free-only flag block analysis.
-  const unsaved =
-    setting != null &&
-    (choice !== setting.modelId || freeOnly !== setting.freeOnly);
-
-  const saveSettings = useCallback(async () => {
-    if (!chosen || !chosenEligible) return;
-    if (
-      !chosen.free &&
-      !window.confirm(
-        `Wybrany model „${chosen.id}” jest płatny — analiza każdego zdjęcia obciąży konto OpenRouter organizacji. Zapisać wybór?`,
-      )
-    ) {
-      return;
-    }
-    const protect = freeOnly || chosen.free;
-    setSavingSettings(true);
-    setError(null);
-    try {
-      const r = await setVision(organizationId, chosen.id, protect);
-      if (isErr(r)) setError(r.error);
-      else {
-        setSetting({ modelId: chosen.id, freeOnly: protect });
-        setFreeOnly(protect);
-      }
-    } catch {
-      setError('Nie udało się zapisać modelu. Spróbuj ponownie.');
-    } finally {
-      setSavingSettings(false);
-    }
-  }, [chosen, chosenEligible, freeOnly, organizationId]);
-
   const analyze = useCallback(async () => {
-    if (!setting || unsaved) return;
+    if (!setting) return;
     setAnalyzing(true);
     setError(null);
     try {
@@ -254,11 +190,11 @@ function RealBody({
     } finally {
       setAnalyzing(false);
     }
-  }, [setting, unsaved, photo.id]);
+  }, [setting, photo.id]);
 
   const analyzeArea = useCallback(
     async (reanalyze: boolean) => {
-      if (!setting || unsaved || batchRunning) return;
+      if (!setting || batchRunning) return;
       setBatchRunning(true);
       setError(null);
       let done = 0;
@@ -285,7 +221,7 @@ function RealBody({
         router.refresh();
       }
     },
-    [setting, unsaved, batchRunning, area.id, area.photos.length, router],
+    [setting, batchRunning, area.id, area.photos.length, router],
   );
 
   if (loading) {
@@ -308,104 +244,25 @@ function RealBody({
         </p>
       )}
 
-      {setting && (
+      {setting ? (
         <p className="mt-3 text-sm text-ink-soft">
-          Wybrany model organizacji:{' '}
+          Model organizacji:{' '}
           <span className="font-medium text-ink">{setting.modelId}</span>
           {setting.freeOnly && ' · tylko bezpłatne'}
         </p>
-      )}
-      {!setting && !area.isAdmin && (
+      ) : (
         <p className="mt-3 text-sm text-ink-soft">
           Administrator organizacji nie wybrał jeszcze modelu AI.
+          {area.isAdmin && ' Ustawisz go w panelu „Projekty” → Model AI.'}
+        </p>
+      )}
+      {area.isAdmin && setting && (
+        <p className="mt-1 text-[11px] text-ink-soft">
+          Zmiana modelu: panel „Projekty” → Model AI organizacji.
         </p>
       )}
 
-      {area.isAdmin && models && (
-        <>
-          <ModelPicker
-            models={models}
-            value={choice}
-            onChange={setChoice}
-            freeOnly={freeOnly}
-            onFreeOnly={setFreeOnly}
-            query={query}
-            onQuery={setQuery}
-            disabled={savingSettings || analyzing}
-          />
-          <button
-            type="button"
-            onClick={saveSettings}
-            disabled={savingSettings || analyzing || !chosenEligible}
-            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:opacity-50"
-          >
-            {savingSettings && (
-              <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-            )}
-            Zapisz model dla organizacji
-          </button>
-        </>
-      )}
-      {area.isAdmin && !models && !error && (
-        <p className="mt-3 flex items-center gap-2 text-sm text-ink-soft">
-          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-          Wczytywanie katalogu…
-        </p>
-      )}
-
-      {suggestion && (
-        <div className="mt-4 rounded-md border border-hairline bg-paper px-3 py-2">
-          <p className="text-xs font-medium uppercase tracking-wide text-ink-soft">
-            Sugestia AI · {suggestion.model}
-          </p>
-          {suggestion.verdict && (
-            <span
-              className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${aiVerdictMeta[suggestion.verdict].chip} ${aiVerdictMeta[suggestion.verdict].className}`}
-            >
-              {aiVerdictMeta[suggestion.verdict].label}
-            </span>
-          )}
-          <p className="mt-1 text-sm leading-6 [overflow-wrap:anywhere]">
-            {suggestion.text}
-          </p>
-          <p className="mt-1 text-[11px] text-ink-soft">
-            Sugestia nie zmienia ręcznej decyzji inspektora.
-          </p>
-        </div>
-      )}
-
-      <button
-        type="button"
-        onClick={analyze}
-        disabled={
-          analyzing || savingSettings || !configured || !setting || unsaved
-        }
-        className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-cobalt text-sm font-medium text-white transition-colors hover:bg-cobalt-ink disabled:cursor-not-allowed disabled:opacity-50"
-      >
-        {analyzing ? (
-          <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
-        ) : (
-          <ScanEye className="size-4" aria-hidden="true" />
-        )}
-        Sprawdź zdjęcie
-      </button>
-      {!configured && (
-        <p className="mt-2 text-center text-[11px] text-ink-soft">
-          Analiza AI nie jest skonfigurowana na serwerze.
-        </p>
-      )}
-      {configured && !setting && (
-        <p className="mt-2 text-center text-[11px] text-ink-soft">
-          Najpierw administrator musi zapisać model organizacji.
-        </p>
-      )}
-      {unsaved && (
-        <p className="mt-2 text-center text-[11px] text-warn">
-          Masz niezapisane zmiany modelu — najpierw zapisz model organizacji.
-        </p>
-      )}
-
-      <div className="mt-5 border-t border-hairline pt-4">
+      <div className="mt-4">
         <p className="text-xs font-medium uppercase tracking-wide text-ink-soft">
           Analiza całego rejonu
         </p>
@@ -419,15 +276,8 @@ function RealBody({
         <button
           type="button"
           onClick={() => analyzeArea(false)}
-          disabled={
-            batchRunning ||
-            analyzing ||
-            savingSettings ||
-            !configured ||
-            !setting ||
-            unsaved
-          }
-          className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:cursor-not-allowed disabled:opacity-50"
+          disabled={batchRunning || analyzing || !configured || !setting}
+          className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-cobalt text-sm font-medium text-white transition-colors hover:bg-cobalt-ink disabled:cursor-not-allowed disabled:opacity-50"
         >
           {batchRunning ? (
             <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
@@ -442,7 +292,7 @@ function RealBody({
           <button
             type="button"
             onClick={() => analyzeArea(true)}
-            disabled={analyzing || savingSettings}
+            disabled={analyzing}
             className="mt-2 w-full text-center text-[11px] text-ink-soft underline underline-offset-2 hover:text-ink"
           >
             Przeanalizuj wszystkie ponownie
@@ -453,6 +303,57 @@ function RealBody({
           znajdziesz filtrem „AI: do uwagi” w kolejce. Nie zamykaj okna podczas
           analizy.
         </p>
+      </div>
+
+      <div className="mt-5 border-t border-hairline pt-4">
+        <p className="text-xs font-medium uppercase tracking-wide text-ink-soft">
+          Bieżące zdjęcie
+        </p>
+
+        {suggestion && (
+          <div className="mt-2 rounded-md border border-hairline bg-paper px-3 py-2">
+            <p className="text-xs font-medium uppercase tracking-wide text-ink-soft">
+              Sugestia AI · {suggestion.model}
+            </p>
+            {suggestion.verdict && (
+              <span
+                className={`mt-1 inline-block rounded-full border px-2 py-0.5 text-[11px] font-medium ${aiVerdictMeta[suggestion.verdict].chip} ${aiVerdictMeta[suggestion.verdict].className}`}
+              >
+                {aiVerdictMeta[suggestion.verdict].label}
+              </span>
+            )}
+            <p className="mt-1 text-sm leading-6 [overflow-wrap:anywhere]">
+              {suggestion.text}
+            </p>
+            <p className="mt-1 text-[11px] text-ink-soft">
+              Sugestia nie zmienia ręcznej decyzji inspektora.
+            </p>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={analyze}
+          disabled={analyzing || batchRunning || !configured || !setting}
+          className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {analyzing ? (
+            <LoaderCircle className="size-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <ScanEye className="size-4" aria-hidden="true" />
+          )}
+          Sprawdź zdjęcie
+        </button>
+        {!configured && (
+          <p className="mt-2 text-center text-[11px] text-ink-soft">
+            Analiza AI nie jest skonfigurowana na serwerze.
+          </p>
+        )}
+        {configured && !setting && (
+          <p className="mt-2 text-center text-[11px] text-ink-soft">
+            Najpierw administrator musi zapisać model organizacji.
+          </p>
+        )}
       </div>
     </div>
   );
