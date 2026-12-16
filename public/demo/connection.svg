@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 450" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs>
+    <pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0v24" fill="none" stroke="#2c3345" stroke-width="0.6"/>
+    </pattern>
+    <pattern id="soil" width="14" height="10" patternUnits="userSpaceOnUse">
+      <rect width="14" height="10" fill="#3a3f4d"/>
+      <circle cx="3" cy="3" r="1" fill="#4a5060"/>
+      <circle cx="9" cy="7" r="1.2" fill="#454b5a"/>
+    </pattern>
+    <pattern id="gravel" width="16" height="12" patternUnits="userSpaceOnUse">
+      <rect width="16" height="12" fill="#4a4a4e"/>
+      <ellipse cx="4" cy="4" rx="2.6" ry="1.8" fill="#5c5c62"/>
+      <ellipse cx="11" cy="9" rx="3" ry="2" fill="#565660"/>
+      <ellipse cx="12" cy="3" rx="2" ry="1.5" fill="#63636b"/>
+    </pattern>
+    <marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0l8 4-8 4z" fill="#8fa3c8"/>
+    </marker>
+    <marker id="arrStart" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M8 0L0 4l8 4z" fill="#8fa3c8"/>
+    </marker>
+  </defs>
+
+  <rect width="600" height="450" fill="#232733"/>
+  <rect width="600" height="450" fill="url(#grid)"/>
+
+  <!-- terrain block, slight isometric offset -->
+  <polygon points="40,150 560,110 560,150 40,190" fill="url(#gravel)" stroke="#5a6070" stroke-width="1"/>
+  <polygon points="40,190 560,150 560,320 40,360" fill="url(#soil)" stroke="#5a6070" stroke-width="1"/>
+  <!-- grass line on surface -->
+  <path d="M40 150 560 110" stroke="#4cc38a" stroke-width="3" stroke-linecap="round"/>
+
+  <!-- main trench route: magenta conduit in soil -->
+  <path d="M60 300 L420 274" stroke="#1c1f28" stroke-width="30" stroke-linecap="round"/>
+  <path d="M60 300 L420 274" stroke="#d3008f" stroke-width="18" stroke-linecap="round"/>
+  <path d="M60 300 L420 274" stroke="#8a0060" stroke-width="6" stroke-linecap="round" opacity="0.55"/>
+
+  <!-- branch to house: green microduct rising -->
+  <path d="M420 274 C 470 268 492 240 500 196" fill="none" stroke="#1c1f28" stroke-width="16" stroke-linecap="round"/>
+  <path d="M420 274 C 470 268 492 240 500 196" fill="none" stroke="#2f9e63" stroke-width="9" stroke-linecap="round"/>
+
+  <!-- house -->
+  <g stroke="#cfd6e4" stroke-width="2" fill="#2b3040">
+    <polygon points="470,132 540,128 540,84 505,58 470,86"/>
+    <polygon points="470,86 505,58 540,84" fill="#343b4e"/>
+    <rect x="495" y="105" width="18" height="24" fill="#1f2431"/>
+  </g>
+  <text x="505" y="50" fill="#8fa3c8" font-size="11" text-anchor="middle">DOM</text>
+
+  <!-- magnifier: cut-open conduit showing microduct bundle -->
+  <circle cx="240" cy="287" r="46" fill="#1c1f28" stroke="#8fa3c8" stroke-width="1.4"/>
+  <circle cx="240" cy="287" r="34" fill="#d3008f"/>
+  <circle cx="240" cy="287" r="34" fill="none" stroke="#7a0054" stroke-width="3"/>
+  <g stroke="#1c1f28" stroke-width="1.5">
+    <circle cx="228" cy="278" r="9.5" fill="#2f9e63"/>
+    <circle cx="252" cy="278" r="9.5" fill="#e8a33d"/>
+    <circle cx="228" cy="299" r="9.5" fill="#5ea6f4"/>
+    <circle cx="252" cy="299" r="9.5" fill="#e6e6e6"/>
+    <circle cx="240" cy="288" r="9.5" fill="#8b7dd8"/>
+  </g>
+  <path d="M286 260 L356 232" stroke="#8fa3c8" stroke-width="1" marker-end="url(#arr)"/>
+  <text x="360" y="230" fill="#8fa3c8" font-size="11">PAKIET</text>
+
+  <!-- depth dimension -->
+  <line x1="86" y1="180" x2="86" y2="292" stroke="#8fa3c8" stroke-width="1.2" marker-start="url(#arrStart)" marker-end="url(#arr)"/>
+  <text x="96" y="240" fill="#8fa3c8" font-size="11">≥ 40 cm</text>
+
+  <!-- label -->
+  <text x="44" y="46" fill="#e8ecf5" font-size="15" font-weight="600">PRZYŁĄCZE DOMOWE · WIĄZKA MIKRORUREK</text>
+  <text x="44" y="66" fill="#8fa3c8" font-size="11">przekrój poglądowy — odejście rurki do budynku</text>
+  <text x="556" y="436" fill="#5b6579" font-size="10" text-anchor="end">schemat demonstracyjny</text>
+</svg>

@@ -1,0 +1,412 @@
+// In-memory smoke test for supabase/migrations/0001_foundation.sql and
+// 0002_vision.sql.
+// PGlite cannot load PostGIS, so the migration is patched: the geometry
+// column becomes text and the GiST index is skipped. Everything else —
+// tables, helpers, RLS policies, the trigger, grants and the storage
+// policy — runs verbatim against a real PostgreSQL (WASM).
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+
+const db = new PGlite();
+
+const U = {
+  admin: '11111111-1111-1111-1111-111111111111',
+  ctrl: '22222222-2222-2222-2222-222222222222',
+  ctrl2: '66666666-6666-6666-6666-666666666666',
+  grp: '33333333-3333-3333-3333-333333333333',
+  other: '44444444-4444-4444-4444-444444444444',
+  nobody: '55555555-5555-5555-5555-555555555555',
+};
+const ORG1 = 'aaaaaaa1-0000-0000-0000-000000000001';
+const ORG2 = 'aaaaaaa2-0000-0000-0000-000000000002';
+const G1 = 'bbbbbbb1-0000-0000-0000-000000000001';
+const P1 = 'ccccccc1-0000-0000-0000-000000000001';
+const P2 = 'ccccccc2-0000-0000-0000-000000000002';
+const P3 = 'ccccccc3-0000-0000-0000-000000000003';
+const A1 = 'ddddddd1-0000-0000-0000-000000000001';
+const A2 = 'ddddddd2-0000-0000-0000-000000000002';
+const A3 = 'ddddddd3-0000-0000-0000-000000000003';
+const A4 = 'ddddddd4-0000-0000-0000-000000000004';
+const PH1 = 'eeeeeee1-0000-0000-0000-000000000001';
+const PH2 = 'eeeeeee2-0000-0000-0000-000000000002';
+const PH3 = 'eeeeeee3-0000-0000-0000-000000000003';
+const PH4 = 'eeeeeee4-0000-0000-0000-000000000004';
+const PH5 = 'eeeeeee5-0000-0000-0000-000000000005';
+
+type Row = Record<string, unknown>;
+const q = async (sql: string) => (await db.query<Row>(sql)).rows;
+const ids = (rows: Row[]) =>
+  rows.map((r) => String(r.id ?? r.photo_id ?? r.name)).sort();
+
+async function asUser<T>(uid: string, fn: () => Promise<T>): Promise<T> {
+  await db.exec(`reset role; select set_config('kabelki.uid','${uid}',false); set role authenticated;`);
+  try {
+    return await fn();
+  } finally {
+    await db.exec("reset role; reset kabelki.uid;");
+  }
+}
+
+async function denied(fn: () => Promise<unknown>): Promise<boolean> {
+  try {
+    await fn();
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+before(async () => {
+  await db.exec(`
+    create schema auth;
+    create table auth.users (id uuid primary key);
+    create or replace function auth.uid() returns uuid
+      language sql stable as $$ select nullif(current_setting('kabelki.uid', true), '')::uuid $$;
+    create schema storage;
+    create table storage.buckets (id text primary key, name text not null, public boolean not null default false);
+    create table storage.objects (bucket_id text not null, name text not null);
+    alter table storage.objects enable row level security;
+    create role authenticated;
+    create role anon;
+  `);
+
+  const sql = readFileSync(
+    join(import.meta.dirname, '..', 'supabase', 'migrations', '0001_foundation.sql'),
+    'utf8',
+  )
+    .replace(
+      'create extension if not exists postgis with schema extensions;',
+      'create schema if not exists extensions;',
+    )
+    .replace(/extensions\.geometry\(MultiPolygon,\s*4326\)/, 'text')
+    .replace(/create index areas_boundary_gix.*\n/, '');
+  await db.exec(sql);
+
+  const sql2 = readFileSync(
+    join(import.meta.dirname, '..', 'supabase', 'migrations', '0002_vision.sql'),
+    'utf8',
+  );
+  await db.exec(sql2);
+
+  // Smoke check of the manual first-admin bootstrap script; rolled back so
+  // the fixtures below start from a clean state.
+  const bootstrap = readFileSync(
+    join(import.meta.dirname, '..', 'supabase', 'bootstrap-admin.sql'),
+    'utf8',
+  );
+  const bootstrapFor = (id: string) =>
+    db.exec(bootstrap.replace('WSTAW_UID_Z_AUTH', id));
+  await assert.rejects(bootstrapFor(U.nobody), /Nie znaleziono konta/);
+  await db.exec('begin');
+  try {
+    await db.exec(
+      `insert into auth.users(id) values ('${U.admin}'),('${U.ctrl}')`,
+    );
+    await bootstrapFor(U.admin);
+    await bootstrapFor(U.admin);
+    assert.deepEqual(
+      await q(
+        'select o.name, m.user_id, m.role from public.organizations o join public.memberships m on m.organization_id=o.id',
+      ),
+      [{ name: 'Instatel', user_id: U.admin, role: 'admin' }],
+    );
+    await assert.rejects(bootstrapFor(U.ctrl), /Organizacja już istnieje/);
+  } finally {
+    await db.exec('rollback');
+  }
+
+  await db.exec(`
+    insert into auth.users (id) values ('${U.admin}'),('${U.ctrl}'),('${U.ctrl2}'),('${U.grp}'),('${U.other}'),('${U.nobody}');
+    insert into public.organizations (id, name) values ('${ORG1}','Org 1'),('${ORG2}','Org 2');
+    insert into public.groups (id, organization_id, name) values ('${G1}','${ORG1}','Grupa 1');
+    insert into public.projects (id, organization_id, name) values
+      ('${P1}','${ORG1}','Projekt 1'),('${P2}','${ORG1}','Projekt 2'),('${P3}','${ORG2}','Projekt 3');
+    insert into public.areas (id, project_id, name) values
+      ('${A1}','${P1}','Rejon 1'),('${A2}','${P1}','Rejon 2'),('${A3}','${P2}','Rejon 3'),('${A4}','${P3}','Rejon 4');
+    insert into public.memberships (user_id, organization_id, role, group_id) values
+      ('${U.admin}','${ORG1}','admin',null),
+      ('${U.ctrl}','${ORG1}','controller',null),
+      ('${U.ctrl2}','${ORG1}','controller',null),
+      ('${U.grp}','${ORG1}','group','${G1}'),
+      ('${U.other}','${ORG2}','admin',null);
+    insert into public.controller_projects (user_id, project_id) values
+      ('${U.ctrl}','${P1}'),('${U.ctrl2}','${P1}');
+    insert into public.group_assignments (group_id, area_id) values ('${G1}','${A1}');
+    insert into public.photos (id, area_id, object_path) values
+      ('${PH1}','${A1}','ph1.jpg'),('${PH2}','${A2}','ph2.jpg'),('${PH3}','${A3}','ph3.jpg'),('${PH4}','${A4}','ph4.jpg'),('${PH5}','${A1}','ph5.jpg');
+    insert into storage.objects (bucket_id, name) values
+      ('photos','ph1.jpg'),('photos','ph2.jpg'),('photos','ph3.jpg'),('photos','ph4.jpg');
+    grant usage on schema storage to authenticated;
+    grant select on storage.objects to authenticated;
+  `);
+});
+
+after(async () => {
+  await db.close();
+});
+
+test('read scope per role', async () => {
+  await asUser(U.admin, async () => {
+    assert.deepEqual(ids(await q('select id from public.areas')), [A1, A2, A3].sort());
+    assert.deepEqual(ids(await q('select id from public.projects')), [P1, P2].sort());
+  });
+  await asUser(U.ctrl, async () => {
+    assert.deepEqual(ids(await q('select id from public.areas')), [A1, A2].sort());
+    assert.deepEqual(ids(await q('select id from public.projects')), [P1]);
+  });
+  await asUser(U.grp, async () => {
+    assert.deepEqual(ids(await q('select id from public.areas')), [A1]);
+    assert.deepEqual(ids(await q('select id from public.projects')), [P1]);
+  });
+  await asUser(U.other, async () => {
+    assert.deepEqual(ids(await q('select id from public.areas')), [A4]);
+  });
+  await asUser(U.nobody, async () => {
+    assert.equal((await q('select id from public.areas')).length, 0);
+    assert.equal((await q('select id from public.photos')).length, 0);
+    assert.equal((await q('select photo_id from public.reviews')).length, 0);
+  });
+});
+
+test('memberships are never exposed', async () => {
+  await asUser(U.admin, async () => {
+    let hidden = false;
+    try {
+      hidden = (await q('select * from public.memberships')).length === 0;
+    } catch (e) {
+      hidden = /permission denied/.test(String(e));
+    }
+    assert.ok(hidden);
+  });
+});
+
+test('reviewable_areas view matches review rights', async () => {
+  await asUser(U.admin, async () => {
+    assert.deepEqual(ids(await q('select id from public.reviewable_areas')), [A1, A2, A3].sort());
+  });
+  await asUser(U.ctrl, async () => {
+    assert.deepEqual(ids(await q('select id from public.reviewable_areas')), [A1, A2].sort());
+  });
+  await asUser(U.grp, async () => {
+    assert.equal((await q('select id from public.reviewable_areas')).length, 0);
+    assert.equal((await q(`select public.can_review_area('${A1}') v`))[0].v, false);
+  });
+});
+
+test('review writes: insert as self, replace by another controller, trigger rules', async () => {
+  await asUser(U.ctrl, async () => {
+    await q(
+      `insert into public.reviews (photo_id, reviewer_id, decision, note) values ('${PH1}','${U.ctrl}','ok','ok notatka')`,
+    );
+    assert.ok(
+      await denied(() =>
+        q(`insert into public.reviews (photo_id, reviewer_id, decision) values ('${PH2}','${U.admin}','fix')`),
+      ),
+      'insert with foreign reviewer_id must fail',
+    );
+    assert.ok(
+      await denied(() =>
+        q(`insert into public.reviews (photo_id, decision, note) values ('${PH2}','fix','${'x'.repeat(2001)}')`),
+      ),
+      'note over 2000 chars must fail',
+    );
+    assert.ok(
+      await denied(() => q(`update public.reviews set photo_id='${PH2}' where photo_id='${PH1}'`)),
+      'photo_id must be immutable',
+    );
+  });
+
+  // A second controller assigned to the same project may replace the decision;
+  // the WITH CHECK makes the row end up owned by that controller.
+  await asUser(U.ctrl2, async () => {
+    await q(`update public.reviews set decision='fix', reviewer_id='${U.ctrl2}' where photo_id='${PH1}'`);
+    const rows = await q(`select reviewer_id, decision from public.reviews where photo_id='${PH1}'`);
+    assert.equal(rows[0].reviewer_id, U.ctrl2);
+    assert.equal(rows[0].decision, 'fix');
+    const fresh = await q(
+      `select updated_at > now() - interval '1 minute' as fresh from public.reviews where photo_id='${PH1}'`,
+    );
+    assert.equal(fresh[0].fresh, true);
+  });
+
+  await asUser(U.grp, async () => {
+    // Fresh photo in the group's own assigned area — denial must come from
+    // the write check, not from a duplicate primary key.
+    assert.ok(
+      await denied(() =>
+        q(`insert into public.reviews (photo_id, decision, note) values ('${PH5}','missing','x')`),
+      ),
+      'group members must not review',
+    );
+    // …but they can still read the decision made on a photo they can see.
+    const visible = await q(`select decision from public.reviews where photo_id='${PH1}'`);
+    assert.equal(visible.length, 1);
+    assert.equal(visible[0].decision, 'fix');
+    // RLS silently filters rows for UPDATE: no error, just zero matches.
+    await q(`update public.reviews set decision='ok' where photo_id='${PH1}'`);
+  });
+  const after = await q(`select decision, reviewer_id from public.reviews where photo_id='${PH1}'`);
+  assert.equal(after[0].decision, 'fix', 'group member must not change the decision');
+  assert.equal(after[0].reviewer_id, U.ctrl2);
+});
+
+test('storage.objects rows visible only for accessible photos', async () => {
+  await asUser(U.ctrl, async () => {
+    assert.deepEqual(
+      ids(await q(`select name from storage.objects where bucket_id='photos'`)),
+      ['ph1.jpg', 'ph2.jpg'],
+    );
+  });
+  await asUser(U.grp, async () => {
+    assert.deepEqual(
+      ids(await q(`select name from storage.objects where bucket_id='photos'`)),
+      ['ph1.jpg'],
+    );
+  });
+});
+
+test('constraints and hardening', async () => {
+  assert.ok(
+    await denied(() =>
+      q(`insert into public.memberships (user_id, organization_id, role, group_id)
+         values ('${U.nobody}','${ORG1}','group',null)`),
+    ),
+    'group membership without group_id must fail',
+  );
+  await asUser(U.nobody, async () => {
+    // authenticated may execute the helpers (policies need them); membership
+    // absence simply yields false.
+    assert.equal((await q(`select private.can_access_area('${A1}') v`))[0].v, false);
+    assert.equal((await q(`select public.can_review_area('${A1}') v`))[0].v, false);
+  });
+  await db.exec('set role anon;');
+  try {
+    assert.ok(
+      await denied(() => q(`select public.can_review_area('${A1}')`)),
+      'anon must not execute the public wrapper',
+    );
+    assert.ok(
+      await denied(() => q(`select private.can_access_area('${A1}')`)),
+      'anon must not execute private helpers',
+    );
+  } finally {
+    await db.exec('reset role;');
+  }
+});
+
+test('vision: org settings and photo suggestions', async () => {
+  // Admin saves and updates settings for their own organization.
+  await asUser(U.admin, async () => {
+    await q(
+      `insert into public.vision_settings (organization_id, model_id, free_only)
+       values ('${ORG1}','test/model-a',true)`,
+    );
+    await q(
+      `update public.vision_settings
+       set model_id='test/model-b', free_only=false
+       where organization_id='${ORG1}'`,
+    );
+    const r = await q(
+      `select model_id, free_only from public.vision_settings where organization_id='${ORG1}'`,
+    );
+    assert.equal(r[0].model_id, 'test/model-b');
+    assert.equal(r[0].free_only, false);
+  });
+
+  // Admin cannot create settings for another organization.
+  await asUser(U.admin, async () => {
+    assert.ok(
+      await denied(() =>
+        q(
+          `insert into public.vision_settings (organization_id, model_id)
+           values ('${ORG2}','test/model-x')`,
+        ),
+      ),
+      'cross-org settings insert must fail',
+    );
+  });
+
+  // Cross-org admin sees no ORG1 settings and cannot change them (update is a
+  // silent no-op because the row is not visible via USING).
+  await asUser(U.other, async () => {
+    assert.equal(
+      (await q('select organization_id from public.vision_settings')).length,
+      0,
+    );
+    await q(
+      `update public.vision_settings set model_id='test/hacked' where organization_id='${ORG1}'`,
+    );
+  });
+
+  // Controller (non-admin member of ORG1): can read settings, cannot write.
+  await asUser(U.ctrl, async () => {
+    const r = await q(
+      `select model_id from public.vision_settings where organization_id='${ORG1}'`,
+    );
+    assert.equal(r[0].model_id, 'test/model-b');
+    assert.ok(
+      await denied(() =>
+        q(
+          `insert into public.vision_settings (organization_id, model_id)
+           values ('${ORG1}','test/model-c')`,
+        ),
+      ),
+      'non-admin settings insert must fail',
+    );
+    await q(
+      `update public.vision_settings set model_id='test/hacked' where organization_id='${ORG1}'`,
+    );
+  });
+  await asUser(U.admin, async () => {
+    const r = await q(
+      `select model_id from public.vision_settings where organization_id='${ORG1}'`,
+    );
+    assert.equal(r[0].model_id, 'test/model-b', 'settings must be unchanged');
+  });
+
+  // Suggestions: assigned controller can write and read; group can do neither.
+  await asUser(U.ctrl, async () => {
+    await q(
+      `insert into public.photo_suggestions (photo_id, model, body)
+       values ('${PH1}','test/model-b','sugestia testowa')`,
+    );
+    const r = await q(
+      `select body from public.photo_suggestions where photo_id='${PH1}'`,
+    );
+    assert.equal(r[0].body, 'sugestia testowa');
+  });
+  await asUser(U.grp, async () => {
+    assert.equal(
+      (await q('select photo_id from public.photo_suggestions')).length,
+      0,
+      'group must not read suggestions',
+    );
+    assert.ok(
+      await denied(() =>
+        q(
+          `insert into public.photo_suggestions (photo_id, model, body)
+           values ('${PH1}','test/model-b','x')`,
+        ),
+      ),
+      'group must not write suggestions',
+    );
+  });
+
+  // admin_organizations view flags only orgs the caller administers.
+  await asUser(U.admin, async () => {
+    assert.deepEqual(
+      ids(await q('select organization_id as id from public.admin_organizations')),
+      [ORG1],
+    );
+  });
+  await asUser(U.ctrl, async () => {
+    assert.equal(
+      (await q('select organization_id from public.admin_organizations'))
+        .length,
+      0,
+    );
+  });
+});

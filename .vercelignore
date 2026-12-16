@@ -1,0 +1,12 @@
+.env*
+api.jpeg
+dane/
+tmp/
+.agents/
+.claude/
+.devin/
+plan-*.md
+hosting/
+*.gpkg
+*.gpkg-*
+*.geojson

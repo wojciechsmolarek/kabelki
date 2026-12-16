@@ -1,0 +1,152 @@
+import { createServerClient } from '@supabase/ssr';
+import { cookies } from 'next/headers';
+import type { Area, Decision, Photo } from '@/lib/inspection';
+
+const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+
+export function supabaseConfigured(): boolean {
+  return Boolean(SUPABASE_URL && SUPABASE_KEY);
+}
+
+export async function createClient() {
+  const cookieStore = await cookies();
+  return createServerClient(SUPABASE_URL!, SUPABASE_KEY!, {
+    cookies: {
+      getAll() {
+        return cookieStore.getAll();
+      },
+      setAll(cookiesToSet) {
+        try {
+          cookiesToSet.forEach(({ name, value, options }) => {
+            cookieStore.set(name, value, options);
+          });
+        } catch {
+          // Server Components cannot write cookies; session refresh is a no-op there.
+        }
+      },
+    },
+  });
+}
+
+const PAGE = 1000;
+
+type Builder<T> = PromiseLike<{
+  data: T[] | null;
+  error: { message: string } | null;
+}> & {
+  range: (from: number, to: number) => Builder<T>;
+};
+
+// PostgREST may cap a page below PAGE; always advance by the rows actually
+// returned and stop only on an empty page.
+async function paginate<T>(build: () => Builder<T>): Promise<T[]> {
+  const rows: T[] = [];
+  for (let from = 0; ; ) {
+    const { data, error } = await build().range(from, from + PAGE - 1);
+    if (error) throw new Error(error.message);
+    if (!data || data.length === 0) return rows;
+    rows.push(...data);
+    from += data.length;
+  }
+}
+
+interface AreaRow {
+  id: string;
+  name: string;
+  projects: { name: string; organization_id: string } | null;
+}
+
+interface PhotoRow {
+  id: string;
+  area_id: string;
+  address: string | null;
+  category: string | null;
+  captured_at: string | null;
+  expected_color: string | null;
+  observed_color: string | null;
+  depth_cm: number | null;
+  crossing: boolean | null;
+}
+
+interface ReviewRow {
+  photo_id: string;
+  decision: Decision['status'];
+  note: string | null;
+}
+
+export async function loadAreas(): Promise<Area[]> {
+  const supabase = await createClient();
+
+  const areaRows = await paginate<AreaRow>(() =>
+    supabase
+      .from('areas')
+      .select('id, name, projects(name, organization_id)')
+      .order('id') as unknown as Builder<AreaRow>,
+  );
+
+  const photoRows = await paginate<PhotoRow>(() =>
+    supabase
+      .from('photos')
+      .select(
+        'id, area_id, address, category, captured_at, expected_color, observed_color, depth_cm, crossing',
+      )
+      .order('id') as unknown as Builder<PhotoRow>,
+  );
+
+  const reviewRows = await paginate<ReviewRow>(() =>
+    supabase
+      .from('reviews')
+      .select('photo_id, decision, note')
+      .order('photo_id') as unknown as Builder<ReviewRow>,
+  );
+
+  const reviewableRows = await paginate<{ id: string }>(() =>
+    supabase
+      .from('reviewable_areas')
+      .select('id')
+      .order('id') as unknown as Builder<{ id: string }>,
+  );
+  const reviewable = new Set(reviewableRows.map((r) => r.id));
+
+  const adminRows = await paginate<{ organization_id: string }>(() =>
+    supabase
+      .from('admin_organizations')
+      .select('organization_id')
+      .order('organization_id') as unknown as Builder<{ organization_id: string }>,
+  );
+  const adminOf = new Set(adminRows.map((r) => r.organization_id));
+
+  const reviewByPhoto = new Map<string, Decision>(
+    reviewRows.map((r) => [r.photo_id, { status: r.decision, note: r.note ?? '' }]),
+  );
+
+  const photosByArea = new Map<string, Photo[]>();
+  for (const p of photoRows) {
+    const photo: Photo = {
+      id: p.id,
+      address: p.address ?? '',
+      category: p.category ?? '',
+      capturedAt: p.captured_at ?? '',
+      src: `/photos/${p.id}`,
+      expectedColor: p.expected_color ?? undefined,
+      observedColor: p.observed_color ?? undefined,
+      depthCm: p.depth_cm ?? undefined,
+      crossing: p.crossing ?? undefined,
+      review: reviewByPhoto.get(p.id),
+    };
+    const list = photosByArea.get(p.area_id);
+    if (list) list.push(photo);
+    else photosByArea.set(p.area_id, [photo]);
+  }
+
+  return areaRows.map((a) => ({
+    id: a.id,
+    project: a.projects?.name ?? '',
+    name: a.name,
+    canReview: reviewable.has(a.id),
+    organizationId: a.projects?.organization_id,
+    isAdmin: a.projects?.organization_id != null && adminOf.has(a.projects.organization_id),
+    photos: photosByArea.get(a.id) ?? [],
+  }));
+}

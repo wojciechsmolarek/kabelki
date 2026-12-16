@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 450" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+  <defs>
+    <pattern id="dgrid" width="24" height="24" patternUnits="userSpaceOnUse">
+      <path d="M24 0H0v24" fill="none" stroke="#2c3345" stroke-width="0.6"/>
+    </pattern>
+    <pattern id="dsoil" width="14" height="10" patternUnits="userSpaceOnUse">
+      <rect width="14" height="10" fill="#3a3f4d"/>
+      <circle cx="3" cy="3" r="1" fill="#4a5060"/>
+      <circle cx="9" cy="7" r="1.2" fill="#454b5a"/>
+    </pattern>
+    <pattern id="dgravel" width="16" height="12" patternUnits="userSpaceOnUse">
+      <rect width="16" height="12" fill="#4a4a4e"/>
+      <ellipse cx="4" cy="4" rx="2.6" ry="1.8" fill="#5c5c62"/>
+      <ellipse cx="11" cy="9" rx="3" ry="2" fill="#565660"/>
+    </pattern>
+    <pattern id="sand" width="10" height="8" patternUnits="userSpaceOnUse">
+      <rect width="10" height="8" fill="#6b5e46"/>
+      <circle cx="2" cy="2" r="0.9" fill="#7a6c52"/>
+      <circle cx="6" cy="5" r="0.8" fill="#77684d"/>
+    </pattern>
+    <marker id="darr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0l8 4-8 4z" fill="#e8a33d"/>
+    </marker>
+    <marker id="darrStart" viewBox="0 0 8 8" refX="1" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M8 0L0 4l8 4z" fill="#e8a33d"/>
+    </marker>
+  </defs>
+
+  <rect width="600" height="450" fill="#232733"/>
+  <rect width="600" height="450" fill="url(#dgrid)"/>
+
+  <!-- soil mass -->
+  <rect x="40" y="150" width="520" height="230" fill="url(#dsoil)" stroke="#5a6070"/>
+  <!-- surface -->
+  <rect x="40" y="132" width="520" height="18" fill="url(#dgravel)" stroke="#5a6070"/>
+  <line x1="40" y1="132" x2="560" y2="132" stroke="#4cc38a" stroke-width="3"/>
+
+  <!-- trench -->
+  <polygon points="200,150 200,340 400,340 400,150" fill="#2b2f3a" stroke="#5a6070" stroke-width="1"/>
+  <!-- bedding sand -->
+  <rect x="200" y="296" width="200" height="44" fill="url(#sand)"/>
+  <!-- conduit -->
+  <circle cx="300" cy="318" r="17" fill="#d3008f" stroke="#7a0054" stroke-width="3"/>
+  <circle cx="300" cy="318" r="7" fill="#1c1f28"/>
+  <!-- backfill layering hint -->
+  <line x1="200" y1="220" x2="400" y2="220" stroke="#4a5060" stroke-width="1" stroke-dasharray="6 5"/>
+  <line x1="200" y1="270" x2="400" y2="270" stroke="#4a5060" stroke-width="1" stroke-dasharray="6 5"/>
+
+  <!-- depth ruler on right -->
+  <g stroke="#cfd6e4" stroke-width="1.4">
+    <line x1="470" y1="150" x2="470" y2="340"/>
+    <line x1="462" y1="150" x2="478" y2="150"/>
+    <line x1="462" y1="188" x2="478" y2="188"/>
+    <line x1="462" y1="226" x2="478" y2="226"/>
+    <line x1="462" y1="264" x2="478" y2="264"/>
+    <line x1="462" y1="302" x2="478" y2="302"/>
+    <line x1="462" y1="340" x2="478" y2="340"/>
+  </g>
+  <!-- dimension arrow surface -> pipe crown (no numeric labels: illustrative) -->
+  <line x1="140" y1="150" x2="140" y2="301" stroke="#e8a33d" stroke-width="1.4" marker-start="url(#darrStart)" marker-end="url(#darr)"/>
+  <line x1="130" y1="150" x2="204" y2="150" stroke="#e8a33d" stroke-width="1" stroke-dasharray="3 3"/>
+  <line x1="130" y1="301" x2="283" y2="301" stroke="#e8a33d" stroke-width="1" stroke-dasharray="3 3"/>
+  <text x="112" y="232" fill="#e8a33d" font-size="12" text-anchor="middle" transform="rotate(-90 112 232)">GŁĘBOKOŚĆ PRZYKRYCIA</text>
+
+  <text x="44" y="46" fill="#e8ecf5" font-size="15" font-weight="600">WYKOP · KONTROLA GŁĘBOKOŚCI</text>
+  <text x="44" y="66" fill="#8fa3c8" font-size="11">przekrój trasy — rurka w podsypce piaskowej</text>
+  <text x="556" y="436" fill="#5b6579" font-size="10" text-anchor="end">schemat demonstracyjny</text>
+</svg>

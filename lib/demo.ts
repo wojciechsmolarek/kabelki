@@ -1,0 +1,106 @@
+import type { Area } from './inspection';
+
+// Purely synthetic demonstration data — never real inspections.
+// src points at hand-drawn schematic plates in public/demo/.
+export const demoAreas: Area[] = [
+  {
+    id: 'demo-area-reitbahn',
+    project: 'Roßleben-Wiehe',
+    name: 'NVt 24 · Reitbahn',
+    canReview: true,
+    photos: [
+      {
+        id: 'demo-rb-01',
+        address: 'Reitbahn 11',
+        category: 'Hauszuführung',
+        capturedAt: '2026-11-24T09:12:00+01:00',
+        src: '/demo/connection.svg',
+        expectedColor: 'Green2',
+        observedColor: 'Green1',
+      },
+      {
+        id: 'demo-rb-02',
+        address: 'Reitbahn 11',
+        category: 'Trasse',
+        capturedAt: '2026-11-24T09:21:00+01:00',
+        src: '/demo/depth.svg',
+        depthCm: 36,
+        crossing: false,
+      },
+      {
+        id: 'demo-rb-03',
+        address: 'Reitbahn 9',
+        category: 'Trasse · skrzyżowanie',
+        capturedAt: '2026-11-24T10:05:00+01:00',
+        src: '/demo/depth.svg',
+        depthCm: 82,
+        crossing: true,
+      },
+      {
+        id: 'demo-rb-04',
+        address: 'Reitbahn 7',
+        category: 'Hauszuführung',
+        capturedAt: '2026-11-24T10:31:00+01:00',
+        src: '/demo/connection.svg',
+        expectedColor: 'Blue1',
+        observedColor: 'Blue1',
+      },
+      {
+        id: 'demo-rb-05',
+        address: 'Reitbahn 7',
+        category: 'Markierung',
+        capturedAt: '2026-11-24T10:44:00+01:00',
+        src: '/demo/marker.svg',
+        expectedColor: 'Orange',
+      },
+      {
+        id: 'demo-rb-06',
+        address: 'Reitbahn 5',
+        category: 'Trasse',
+        capturedAt: '2026-11-24T11:02:00+01:00',
+        src: '/demo/depth.svg',
+        depthCm: 44,
+        crossing: false,
+      },
+    ],
+  },
+  {
+    id: 'demo-area-gartenweg',
+    project: 'Roßleben-Wiehe',
+    name: 'NVt 17 · Gartenweg',
+    canReview: true,
+    photos: [
+      {
+        id: 'demo-gw-01',
+        address: 'Gartenweg 3',
+        category: 'Trasse',
+        capturedAt: '2026-11-21T08:40:00+01:00',
+        src: '/demo/depth.svg',
+        depthCm: 74,
+        crossing: false,
+        review: { status: 'ok', note: 'Przykrycie potwierdzone na zdjęciu.' },
+      },
+      {
+        id: 'demo-gw-02',
+        address: 'Gartenweg 6',
+        category: 'Hauszuführung',
+        capturedAt: '2026-11-21T09:15:00+01:00',
+        src: '/demo/connection.svg',
+        expectedColor: 'Green1',
+        observedColor: 'Green1',
+        review: { status: 'ok', note: '' },
+      },
+      {
+        id: 'demo-gw-03',
+        address: 'Gartenweg 8',
+        category: 'Markierung',
+        capturedAt: '2026-11-21T09:50:00+01:00',
+        src: '/demo/marker.svg',
+        review: {
+          status: 'clarify',
+          note: 'Znacznik częściowo zasypany — potwierdzić na miejscu.',
+        },
+      },
+    ],
+  },
+];

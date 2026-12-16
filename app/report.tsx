@@ -1,0 +1,217 @@
+'use client';
+
+import { ArrowLeft, Printer } from 'lucide-react';
+import {
+  statusLabels,
+  summarize,
+  type Area,
+  type Photo,
+} from '@/lib/inspection';
+import { statusMeta, statusOf } from './queue';
+
+function nrOf(area: Area, photo: Photo): number {
+  const i = area.photos.indexOf(photo);
+  return i >= 0 ? i + 1 : 0;
+}
+
+function Row({ area, photo }: { area: Area; photo: Photo }) {
+  const status = statusOf(photo);
+  const meta = statusMeta[status];
+  return (
+    <tr className="border-b border-hairline align-top">
+      <td className="py-2 pr-3 text-sm tabular-nums text-ink-soft">
+        {nrOf(area, photo)}
+      </td>
+      <td className="py-2 pr-3 text-sm font-medium [overflow-wrap:anywhere]">
+        {photo.address}
+      </td>
+      <td className="py-2 pr-3 text-sm text-ink-soft [overflow-wrap:anywhere]">
+        {photo.category}
+      </td>
+      <td className="py-2 pr-3 text-sm">
+        <span className={`flex items-center gap-1.5 font-medium ${meta.className}`}>
+          <meta.Icon className="size-3.5 shrink-0" aria-hidden="true" />
+          {statusLabels[status]}
+        </span>
+      </td>
+      <td className="py-2 text-sm text-ink-soft [overflow-wrap:anywhere]">
+        {photo.review?.note || '—'}
+      </td>
+    </tr>
+  );
+}
+
+function ItemList({ area, photos }: { area: Area; photos: Photo[] }) {
+  return (
+    <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+      {photos.map((p) => (
+        <li key={p.id}>
+          <span className="text-ink-soft">{nrOf(area, p)}.</span>{' '}
+          <span className="font-medium">{p.address}</span>{' '}
+          <span className="text-ink-soft">· {p.category}</span>
+          {p.review?.note && (
+            <span className="text-ink-soft [overflow-wrap:anywhere]">
+              {' '}— {p.review.note}
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+export function Report({
+  area,
+  demo,
+  local,
+  onBack,
+}: {
+  area: Area;
+  demo: boolean;
+  local: boolean;
+  onBack: () => void;
+}) {
+  const summary = summarize(area.photos);
+  const missing = area.photos.filter((p) => statusOf(p) === 'missing');
+  const fixes = area.photos.filter((p) => statusOf(p) === 'fix');
+  const clarifies = area.photos.filter((p) => statusOf(p) === 'clarify');
+  const generated = new Date().toLocaleString('pl-PL', {
+    dateStyle: 'medium',
+    timeStyle: 'short',
+    timeZone: 'Europe/Berlin',
+  });
+  const modeLabel = demo
+    ? 'Dane demonstracyjne (lokalne)'
+    : local
+      ? 'Pliki lokalne — zdjęcia nie zostały wysłane'
+      : 'Podgląd roboczy';
+
+  return (
+    <div className="min-h-dvh bg-paper font-sans text-ink">
+      <div className="no-print sticky top-0 z-10 border-b border-hairline bg-surface">
+        <div className="mx-auto flex h-14 max-w-[1500px] items-center gap-3 px-4">
+          <button
+            type="button"
+            onClick={onBack}
+            className="flex h-10 items-center gap-1.5 rounded-md border border-hairline bg-surface px-3 text-sm hover:bg-paper"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            Wróć
+          </button>
+          <span className="min-w-0 flex-1 truncate text-sm text-ink-soft">
+            Raport · {area.name}
+          </span>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="flex h-10 items-center gap-1.5 rounded-md bg-cobalt px-3 text-sm font-medium text-white hover:bg-cobalt-ink"
+          >
+            <Printer className="size-4" aria-hidden="true" />
+            Drukuj / PDF
+          </button>
+        </div>
+      </div>
+
+      <article className="mx-auto max-w-[900px] bg-surface px-4 py-8 sm:px-10">
+        <header className="border-b-2 border-ink pb-4">
+          <p className="text-[11px] font-medium uppercase tracking-widest text-ink-soft [overflow-wrap:anywhere]">
+            {area.project}
+          </p>
+          <h1 className="mt-1 font-display text-2xl font-semibold tracking-tight [overflow-wrap:anywhere]">
+            Kontrola zdjęć — {area.name}
+          </h1>
+          <p className="mt-2 text-xs text-ink-soft">
+            Wygenerowano: {generated} · {modeLabel} ·{' '}
+            {summary.complete
+              ? 'Kontrola kompletna'
+              : 'Wersja robocza — kontrola niekompletna'}
+          </p>
+        </header>
+
+        <section className="mt-6">
+          <h2 className="font-display text-sm font-semibold uppercase tracking-wide">
+            Podsumowanie
+          </h2>
+          <dl className="mt-3 grid grid-cols-2 gap-px rounded-md border border-hairline bg-hairline sm:grid-cols-5">
+            {(
+              [
+                ['Do sprawdzenia', summary.counts.pending],
+                ['Zgodne', summary.counts.ok],
+                ['Do uzupełnienia', summary.counts.missing],
+                ['Do poprawy', summary.counts.fix],
+                ['Do wyjaśnienia', summary.counts.clarify],
+              ] as const
+            ).map(([label, value]) => (
+              <div key={label} className="bg-surface px-3 py-2.5">
+                <dt className="text-[11px] text-ink-soft">{label}</dt>
+                <dd className="font-display text-xl font-semibold">{value}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-2 text-xs text-ink-soft">
+            Skontrolowano {summary.reviewed} z {summary.total} zdjęć.
+          </p>
+        </section>
+
+        {missing.length > 0 && (
+          <section className="mt-6">
+            <h2 className="font-display text-sm font-semibold uppercase tracking-wide text-danger">
+              A · Do uzupełnienia ({missing.length})
+            </h2>
+            <ItemList area={area} photos={missing} />
+          </section>
+        )}
+
+        {fixes.length > 0 && (
+          <section className="mt-6">
+            <h2 className="font-display text-sm font-semibold uppercase tracking-wide text-warn">
+              B · Do poprawy ({fixes.length})
+            </h2>
+            <ItemList area={area} photos={fixes} />
+          </section>
+        )}
+
+        {clarifies.length > 0 && (
+          <section className="mt-6">
+            <h2 className="font-display text-sm font-semibold uppercase tracking-wide text-info">
+              Do wyjaśnienia ({clarifies.length})
+            </h2>
+            <ItemList area={area} photos={clarifies} />
+          </section>
+        )}
+
+        <section className="mt-6">
+          <h2 className="font-display text-sm font-semibold uppercase tracking-wide">
+            Rejestr zdjęć
+          </h2>
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[560px] text-left">
+              <thead>
+                <tr className="border-b-2 border-ink text-[11px] uppercase tracking-wide text-ink-soft">
+                  <th className="py-2 pr-3 font-medium">Nr</th>
+                  <th className="py-2 pr-3 font-medium">Adres</th>
+                  <th className="py-2 pr-3 font-medium">Kategoria</th>
+                  <th className="py-2 pr-3 font-medium">Status</th>
+                  <th className="py-2 font-medium">Uwaga</th>
+                </tr>
+              </thead>
+              <tbody>
+                {area.photos.map((p) => (
+                  <Row key={p.id} area={area} photo={p} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <footer className="mt-8 border-t border-hairline pt-3 text-[11px] leading-5 text-ink-soft">
+          Dokument roboczy generowany lokalnie w aplikacji Kabelki · Instatel.
+          Nie stanowi protokołu odbioru ani dowodu wykonania.
+          {demo && ' Zawiera wyłącznie dane demonstracyjne.'}
+          {local &&
+            ' Zawiera zdjęcia wybrane lokalnie — nie zostały wysłane.'}
+        </footer>
+      </article>
+    </div>
+  );
+}

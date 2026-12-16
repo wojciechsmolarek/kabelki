@@ -1,0 +1,4 @@
+project_id = "kabelki"
+
+[auth]
+enable_signup = false
