@@ -23,6 +23,7 @@ import {
   type Status,
 } from '@/lib/inspection';
 import { saveReview, signOut } from './actions';
+import { AdminPanel } from './admin-panel';
 import { DecisionPanel, type Draft } from './decision-panel';
 import { Logo } from './logo';
 import { Queue, statusMeta, statusOf } from './queue';
@@ -337,7 +338,9 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
         <div className="text-center">
           <p className="text-sm text-ink-soft">Brak rejonów do wyświetlenia.</p>
           {!demo && (
-            <form action={signOut} className="mt-4">
+            <div className="mt-4 flex items-center justify-center gap-2">
+              <AdminPanel />
+              <form action={signOut}>
               <button
                 type="submit"
                 aria-label="Wyloguj się"
@@ -345,7 +348,8 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
               >
                 Wyloguj się
               </button>
-            </form>
+              </form>
+            </div>
           )}
         </div>
       </main>
@@ -406,7 +410,9 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
               {isLocal ? 'Pliki lokalne' : 'Dane demonstracyjne'}
             </span>
           ) : (
-            <form action={signOut} className="order-2 ml-auto sm:order-3 sm:ml-0">
+            <div className="order-2 ml-auto flex items-center gap-2 sm:order-3 sm:ml-0">
+              <AdminPanel />
+              <form action={signOut}>
               <button
                 type="submit"
                 aria-label="Wyloguj się"
@@ -415,7 +421,8 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
                 <LogOut className="size-4" aria-hidden="true" />
                 <span className="hidden sm:inline">Wyloguj</span>
               </button>
-            </form>
+              </form>
+            </div>
           )}
         </div>
       </header>

@@ -1,3 +1,4 @@
+import { fetchPhoto } from './deepup';
 import { getHostedPhoto } from './hosting';
 import type { createClient } from './supabase';
 
@@ -27,6 +28,17 @@ export async function readPhoto(
   // malformed after the prefix fails inside getHostedPhoto (no fallback).
   if (photo.object_path.startsWith('php:')) {
     return getHostedPhoto(photo.object_path.slice(4));
+  }
+
+  // DeepUp originals: fetched on demand through the API, never persisted.
+  // An unavailable or changed source surfaces as a plain miss — the stage
+  // shows the load error and 'OK' stays blocked, nothing is silently accepted.
+  if (photo.object_path.startsWith('deepup:')) {
+    try {
+      return await fetchPhoto(photo.object_path.slice(7));
+    } catch {
+      return null;
+    }
   }
 
   const { data: file, error } = await client.storage
