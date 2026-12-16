@@ -135,6 +135,12 @@ before(async () => {
   );
   await db.exec(sql6);
 
+  const sql7 = readFileSync(
+    join(import.meta.dirname, '..', 'supabase', 'migrations', '0007_plan.sql'),
+    'utf8',
+  ).replace(/extensions\.geometry\(Point,\s*4326\)/, 'text');
+  await db.exec(sql7);
+
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.
   const bootstrap = readFileSync(

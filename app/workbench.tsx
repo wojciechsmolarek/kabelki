@@ -22,6 +22,7 @@ import {
   type Photo,
   type Status,
 } from '@/lib/inspection';
+import { key as addressKey, streetOf } from '@/lib/matching';
 import { saveReview, signOut } from './actions';
 import { AdminPanel } from './admin-panel';
 import { DecisionPanel, type Draft } from './decision-panel';
@@ -373,6 +374,11 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
   const checks = current
     ? checksFor(current, isSynthetic ? rosslebenDepth : undefined)
     : [];
+  const planEntry = current
+    ? (area.plan?.find(
+        (p) => addressKey(streetOf(p.address)) === addressKey(streetOf(current.address)),
+      ) ?? null)
+    : null;
   const currentIndex = current ? filtered.findIndex((p) => p.id === current.id) : -1;
   const status = current ? statusOf(current) : 'pending';
   const meta = statusMeta[status];
@@ -631,6 +637,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
             <DecisionPanel
               photo={current}
               checks={checks}
+              plan={planEntry}
               canReview={area.canReview}
               saving={saving}
               error={saveError}

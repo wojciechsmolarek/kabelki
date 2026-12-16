@@ -6,6 +6,7 @@ import {
   type Check,
   type Decision,
   type Photo,
+  type PlanEntry,
   type Status,
 } from '@/lib/inspection';
 import { statusMeta } from './queue';
@@ -82,6 +83,7 @@ export type Draft = { status?: Decision['status']; note: string };
 export function DecisionPanel({
   photo,
   checks,
+  plan,
   canReview,
   saving,
   error,
@@ -94,6 +96,7 @@ export function DecisionPanel({
 }: {
   photo: Photo;
   checks: Check[];
+  plan?: PlanEntry | null;
   canReview: boolean;
   saving: boolean;
   error: string | null;
@@ -122,7 +125,7 @@ export function DecisionPanel({
           Tylko podgląd
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto p-4">
-          <Comparison photo={photo} checks={checks} />
+          <Comparison photo={photo} checks={checks} plan={plan} />
           {photo.review ? (
             <p className="mt-4 rounded-md border border-hairline bg-paper px-3 py-2 text-sm">
               <span className={`font-medium ${statusMeta[photo.review.status].className}`}>
@@ -146,7 +149,7 @@ export function DecisionPanel({
   return (
     <section aria-label="Decyzja" className="flex min-h-0 flex-col bg-surface lg:h-full">
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <Comparison photo={photo} checks={checks} />
+        <Comparison photo={photo} checks={checks} plan={plan} />
 
         <fieldset className="mt-5" disabled={saving}>
           <legend className="text-xs font-medium uppercase tracking-wide text-ink-soft">
@@ -249,7 +252,15 @@ export function DecisionPanel({
   );
 }
 
-function Comparison({ photo, checks }: { photo: Photo; checks: Check[] }) {
+function Comparison({
+  photo,
+  checks,
+  plan,
+}: {
+  photo: Photo;
+  checks: Check[];
+  plan?: PlanEntry | null;
+}) {
   const hasColors = photo.expectedColor != null || photo.observedColor != null;
   const hasDepth = photo.depthCm != null;
   return (
@@ -257,6 +268,13 @@ function Comparison({ photo, checks }: { photo: Photo; checks: Check[] }) {
       <h3 className="text-xs font-medium uppercase tracking-wide text-ink-soft">
         Porównanie z planem
       </h3>
+      {plan && (
+        <p className="mt-2 text-xs text-ink-soft">
+          Plan: {plan.address}
+          {plan.bundle ? ` · pakiet ${plan.bundle}` : ''}
+          {plan.color ? ` · ${plan.color}` : ''}
+        </p>
+      )}
       {hasColors && (
         <div className="mt-2">
           <ColorChip label="Plan" code={photo.expectedColor} />

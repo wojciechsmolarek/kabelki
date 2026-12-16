@@ -7,6 +7,7 @@ import {
   type Area,
   type Photo,
 } from '@/lib/inspection';
+import { key as addressKey, streetOf } from '@/lib/matching';
 import { statusMeta, statusOf } from './queue';
 
 function nrOf(area: Area, photo: Photo): number {
@@ -100,6 +101,9 @@ export function Report({
       area.photos.map((p) => p.review?.reviewer).filter(Boolean) as string[],
     ),
   ];
+  const photoKeys = new Set(
+    area.photos.map((p) => addressKey(streetOf(p.address))).filter(Boolean),
+  );
   const generated = new Date().toLocaleString('pl-PL', {
     dateStyle: 'medium',
     timeStyle: 'short',
@@ -204,6 +208,32 @@ export function Report({
               Do wyjaśnienia ({clarifies.length})
             </h2>
             <ItemList area={area} photos={clarifies} />
+          </section>
+        )}
+
+        {area.plan && area.plan.length > 0 && (
+          <section className="mt-6">
+            <h2 className="font-display text-sm font-semibold uppercase tracking-wide">
+              Plan rejonu ({area.plan.length})
+            </h2>
+            <ul className="mt-2 list-disc space-y-1 pl-5 text-sm">
+              {area.plan.map((p, i) => {
+                const matched = photoKeys.has(
+                  addressKey(streetOf(p.address)),
+                );
+                return (
+                  <li key={i}>
+                    <span className="font-medium">{p.address}</span>
+                    <span className="text-ink-soft">
+                      {p.color ? ` · ${p.color}` : ''}
+                      {p.bundle ? ` · pakiet ${p.bundle}` : ''}
+                      {' — '}
+                      {matched ? 'dopasowane ze zdjęciem' : 'brak zdjęcia'}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
           </section>
         )}
 

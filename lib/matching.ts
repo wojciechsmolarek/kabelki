@@ -18,12 +18,21 @@ export function projectPoint(x: number, y: number, srid: number): Point | null {
   return Number.isFinite(east) && Number.isFinite(north) ? [east, north] : null;
 }
 
-function key(address: string) {
+export function key(address: string) {
   return address.normalize("NFKC").toLowerCase().trim()
     .replaceAll("ß", "ss")
     .replace(/str\.(?=\s|\d|$)/g, "strasse")
     .replace(/(\d)\s+([a-z])$/u, "$1$2")
     .replace(/\s+/g, " ");
+}
+
+// "Reitbahn 1, 06571 Wiehe" or "Reitbahn 1 06571 Wiehe" → "Reitbahn 1".
+// Plan addresses carry no postcode; strip it before comparing keys.
+export function streetOf(address: string) {
+  const a = address.trim();
+  const m = /^(.*?)\s*,?\s*(?:\d{5}|\d{2}-\d{3})\s+\S.*$/.exec(a);
+  if (m) return m[1].trim();
+  return a.split(",")[0].trim();
 }
 
 function object(value: unknown): value is Record<string, unknown> {

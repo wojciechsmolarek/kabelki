@@ -6,7 +6,10 @@ import { useCallback, useRef, useState } from 'react';
 import {
   discoverProjects,
   linkProject,
+  linkQfield,
+  listQfieldProjects,
   syncPhotos,
+  syncPlan,
   type Discovery,
 } from './admin-actions';
 
@@ -23,6 +26,12 @@ function Body() {
   const [syncing, setSyncing] = useState<string | null>(null);
   const [orgId, setOrgId] = useState('');
   const [result, setResult] = useState<string | null>(null);
+  const [qfields, setQfields] = useState<{ id: string; name: string }[] | null>(
+    null,
+  );
+  const [qfieldPick, setQfieldPick] = useState<Record<string, string>>({});
+  const [loadingQf, setLoadingQf] = useState(false);
+  const [planSyncing, setPlanSyncing] = useState<string | null>(null);
 
   const discover = useCallback(async () => {
     setDiscovering(true);
@@ -85,6 +94,66 @@ function Body() {
         setError('Synchronizacja nie powiodła się.');
       } finally {
         setSyncing(null);
+      }
+    },
+    [router],
+  );
+
+  const loadQfields = useCallback(async () => {
+    setLoadingQf(true);
+    setError(null);
+    try {
+      const r = await listQfieldProjects();
+      if (isErr(r)) setError(r.error);
+      else if (!r.configured) {
+        setError('Brak danych dostępowych QFieldCloud na serwerze.');
+      } else setQfields(r.projects);
+    } catch {
+      setError('Nie udało się pobrać projektów z QFieldCloud.');
+    } finally {
+      setLoadingQf(false);
+    }
+  }, []);
+
+  const bindQfield = useCallback(
+    async (projectId: string) => {
+      const qid = qfieldPick[projectId];
+      if (!qid) return;
+      setPlanSyncing(projectId);
+      setError(null);
+      try {
+        const r = await linkQfield(projectId, qid);
+        if (isErr(r)) setError(r.error);
+        else {
+          setResult('Plan QFieldCloud powiązany.');
+          await discover();
+        }
+      } catch {
+        setError('Nie udało się powiązać projektu QFieldCloud.');
+      } finally {
+        setPlanSyncing(null);
+      }
+    },
+    [qfieldPick, discover],
+  );
+
+  const runPlanSync = useCallback(
+    async (projectId: string) => {
+      setPlanSyncing(projectId);
+      setError(null);
+      try {
+        const r = await syncPlan(projectId);
+        if (isErr(r)) setError(r.error);
+        else {
+          setResult(
+            `Plan: ${r.plan} adresów, dopasowano ${r.matched} zdjęć. Odświeżam widok…`,
+          );
+          router.refresh();
+        }
+      } catch {
+        setError('Synchronizacja planu nie powiodła się.');
+      } finally {
+        setPlanSyncing(null);
       }
     },
     [router],
@@ -168,24 +237,94 @@ function Body() {
                 {p.linkedName && ` · podłączony jako „${p.linkedName}”`}
               </p>
               {p.linkedProjectId ? (
-                <button
-                  type="button"
-                  onClick={() => sync(p.linkedProjectId!)}
-                  disabled={syncing !== null || linking !== null}
-                  className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:opacity-50"
-                >
-                  {syncing === p.linkedProjectId ? (
-                    <LoaderCircle
-                      className="size-4 animate-spin"
-                      aria-hidden="true"
-                    />
+                <>
+                  <button
+                    type="button"
+                    onClick={() => sync(p.linkedProjectId!)}
+                    disabled={syncing !== null || linking !== null || planSyncing !== null}
+                    className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:opacity-50"
+                  >
+                    {syncing === p.linkedProjectId ? (
+                      <LoaderCircle
+                        className="size-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <RefreshCcw className="size-4" aria-hidden="true" />
+                    )}
+                    {syncing === p.linkedProjectId
+                      ? 'Synchronizacja…'
+                      : 'Synchronizuj zdjęcia'}
+                  </button>
+
+                  {p.qfieldId ? (
+                    <button
+                      type="button"
+                      onClick={() => runPlanSync(p.linkedProjectId!)}
+                      disabled={syncing !== null || linking !== null || planSyncing !== null}
+                      className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-md border border-hairline text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+                    >
+                      {planSyncing === p.linkedProjectId && (
+                        <LoaderCircle
+                          className="size-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                      )}
+                      {planSyncing === p.linkedProjectId
+                        ? 'Synchronizacja planu…'
+                        : 'Synchronizuj plan'}
+                    </button>
+                  ) : qfields ? (
+                    <div className="mt-2 grid gap-1.5">
+                      <select
+                        value={qfieldPick[p.linkedProjectId] ?? ''}
+                        onChange={(e) =>
+                          setQfieldPick((s) => ({
+                            ...s,
+                            [p.linkedProjectId!]: e.target.value,
+                          }))
+                        }
+                        className="h-10 w-full rounded-md border border-hairline bg-paper px-2 text-sm"
+                      >
+                        <option value="">— wybierz plan QFieldCloud —</option>
+                        {qfields.map((q) => (
+                          <option key={q.id} value={q.id}>
+                            {q.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() => bindQfield(p.linkedProjectId!)}
+                        disabled={!qfieldPick[p.linkedProjectId] || planSyncing !== null}
+                        className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-hairline text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+                      >
+                        {planSyncing === p.linkedProjectId && (
+                          <LoaderCircle
+                            className="size-4 animate-spin"
+                            aria-hidden="true"
+                          />
+                        )}
+                        Powiąż plan
+                      </button>
+                    </div>
                   ) : (
-                    <RefreshCcw className="size-4" aria-hidden="true" />
+                    <button
+                      type="button"
+                      onClick={loadQfields}
+                      disabled={loadingQf}
+                      className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-md border border-hairline text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+                    >
+                      {loadingQf && (
+                        <LoaderCircle
+                          className="size-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                      )}
+                      Pobierz projekty QFieldCloud
+                    </button>
                   )}
-                  {syncing === p.linkedProjectId
-                    ? 'Synchronizacja…'
-                    : 'Synchronizuj zdjęcia'}
-                </button>
+                </>
               ) : (
                 <button
                   type="button"

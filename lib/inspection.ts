@@ -27,6 +27,12 @@ export type Photo = {
   review?: Decision;
 };
 
+export type PlanEntry = {
+  address: string;
+  color: string | null;
+  bundle: string | null;
+};
+
 export type Area = {
   id: string;
   project: string;
@@ -35,6 +41,7 @@ export type Area = {
   canReview: boolean;
   organizationId?: string;
   isAdmin?: boolean;
+  plan?: PlanEntry[];
 };
 
 // Pilot rules apply to Roßleben only. A missing rule must not silently pass a check.

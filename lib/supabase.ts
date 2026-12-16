@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
-import type { Area, Decision, Photo } from '@/lib/inspection';
+import type { Area, Decision, Photo, PlanEntry } from '@/lib/inspection';
+import { key as addressKey, streetOf } from '@/lib/matching';
 
 const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const SUPABASE_KEY = process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
@@ -54,7 +55,7 @@ async function paginate<T>(build: () => Builder<T>): Promise<T[]> {
 interface AreaRow {
   id: string;
   name: string;
-  projects: { name: string; organization_id: string } | null;
+  projects: { id: string; name: string; organization_id: string } | null;
 }
 
 interface PhotoRow {
@@ -83,7 +84,7 @@ export async function loadAreas(): Promise<Area[]> {
   const areaRows = await paginate<AreaRow>(() =>
     supabase
       .from('areas')
-      .select('id, name, projects(name, organization_id)')
+      .select('id, name, projects(id, name, organization_id)')
       .order('id') as unknown as Builder<AreaRow>,
   );
 
@@ -157,13 +158,56 @@ export async function loadAreas(): Promise<Area[]> {
     else photosByArea.set(p.area_id, [photo]);
   }
 
-  return areaRows.map((a) => ({
-    id: a.id,
-    project: a.projects?.name ?? '',
-    name: a.name,
-    canReview: reviewable.has(a.id),
-    organizationId: a.projects?.organization_id,
-    isAdmin: a.projects?.organization_id != null && adminOf.has(a.projects.organization_id),
-    photos: photosByArea.get(a.id) ?? [],
-  }));
+  const projectIds = [
+    ...new Set(
+      areaRows
+        .map((a) => a.projects?.id)
+        .filter((id): id is string => typeof id === 'string'),
+    ),
+  ];
+  const planRows = projectIds.length
+    ? await paginate<{
+        project_id: string;
+        address: string;
+        color_subduct: string | null;
+        bundle: string | null;
+      }>(
+        () =>
+          supabase
+            .from('plan_addresses')
+            .select('project_id, address, color_subduct, bundle')
+            .in('project_id', projectIds)
+            .order('address') as unknown as Builder<{
+            project_id: string;
+            address: string;
+            color_subduct: string | null;
+            bundle: string | null;
+          }>,
+      )
+    : [];
+  const planByProject = new Map<string, PlanEntry[]>();
+  for (const r of planRows) {
+    const list = planByProject.get(r.project_id) ?? [];
+    list.push({ address: r.address, color: r.color_subduct, bundle: r.bundle });
+    planByProject.set(r.project_id, list);
+  }
+
+  return areaRows.map((a) => {
+    const street = addressKey(a.name.split(',')[0] ?? '');
+    const plan = (planByProject.get(a.projects?.id ?? '') ?? []).filter((p) =>
+      street ? addressKey(streetOf(p.address)).startsWith(street) : false,
+    );
+    return {
+      id: a.id,
+      project: a.projects?.name ?? '',
+      name: a.name,
+      canReview: reviewable.has(a.id),
+      organizationId: a.projects?.organization_id,
+      isAdmin:
+        a.projects?.organization_id != null &&
+        adminOf.has(a.projects.organization_id),
+      plan,
+      photos: photosByArea.get(a.id) ?? [],
+    };
+  });
 }
