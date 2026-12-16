@@ -56,27 +56,17 @@ npm run match      # porównanie danych projektu offline — patrz docs/matching
 - Konto OpenRouter i wybór modelu wymagają akceptacji polityki prywatności
   dostawcy przez właściciela organizacji.
 
-## Hosting zdjęć PHP (opcjonalny, starszy wariant)
-
-Alternatywny adapter magazynu zdjęć na współdzielonym hostingu PHP —
-wybór per zdjęcie przez `photos.object_path` z prefiksem `php:<sha256>`
-(`hosting/README.md`). Wariant **opcjonalny i nieużywany** w docelowej
-konfiguracji (GitHub + Supabase Free) — nie wdrażać. Po stronie
-aplikacji, gdyby kiedyś potrzebny, wystarczą sekrety serwerowe:
-
-```
-PHOTO_API_URL=https://<subdomena>/index.php
-PHOTO_API_TOKEN=<min. 32 znaki>
-```
-
 ## Wdrożenie
 
-Docelowy układ: repozytorium na GitHub + Supabase Free (projekt staging,
-region Frankfurt). Kroki pierwszej instalacji — `supabase/README.md`.
+Docelowy układ: repozytorium na GitHub + Supabase Free (region
+Frankfurt). Kroki pierwszej instalacji — `supabase/README.md`.
 Hosting Vercel/`vercel.json` (region `fra1`) pozostaje opcją na później.
-Integracja z żywymi danymi DeepUp jest w toku — na razie brak
-automatycznego źródła zdjęć. Zdjęcia **nie są archiwizowane** — aplikacja
-wyświetla tylko obiekty zapisane w Storage (lub przez adapter `php:`).
+
+Zdjęcia pochodzą z DeepUp: synchronizacja zapisuje metadane
+(`photos.object_path` = `deepup:<fid>`), a oryginały są pobierane
+na żądanie przez API i nigdzie nie archiwizowane. Plan budowy pochodzi
+z QFieldCloud — synchronizacja importuje warstwę Adressen z geopakietu
+projektu do `plan_addresses` i dopina `photos.expected_color`.
 
 ## Ograniczenia
 

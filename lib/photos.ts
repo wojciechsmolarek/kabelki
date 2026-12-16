@@ -1,5 +1,4 @@
 import { fetchPhoto } from './deepup';
-import { getHostedPhoto } from './hosting';
 import type { createClient } from './supabase';
 
 const UUID_RE =
@@ -23,12 +22,6 @@ export async function readPhoto(
     .eq('id', id)
     .maybeSingle();
   if (!photo?.object_path || typeof photo.object_path !== 'string') return null;
-
-  // Optional PHP backend: 'php:<sha256>' selects the external host; anything
-  // malformed after the prefix fails inside getHostedPhoto (no fallback).
-  if (photo.object_path.startsWith('php:')) {
-    return getHostedPhoto(photo.object_path.slice(4));
-  }
 
   // DeepUp originals: fetched on demand through the API, never persisted.
   // An unavailable or changed source surfaces as a plain miss — the stage
