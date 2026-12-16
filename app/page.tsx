@@ -1,5 +1,10 @@
 import { demoAreas } from '@/lib/demo';
-import { createClient, loadAreas, supabaseConfigured } from '@/lib/supabase';
+import {
+  createClient,
+  loadAreaPhotos,
+  loadAreas,
+  supabaseConfigured,
+} from '@/lib/supabase';
 import { signIn } from './actions';
 import { Workbench } from './workbench';
 
@@ -117,6 +122,10 @@ export default async function Page({
   let areas;
   try {
     areas = await loadAreas();
+    // The first area arrives with its photos; other areas load on demand.
+    if (areas.length > 0) {
+      areas[0].photos = await loadAreaPhotos(supabase, areas[0].id);
+    }
   } catch {
     return (
       <Message title="Kabelki · Instatel">

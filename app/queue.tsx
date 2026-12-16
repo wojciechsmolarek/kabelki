@@ -68,6 +68,7 @@ export function Queue({
   filter,
   onFilter,
   synthetic,
+  emptyText,
 }: {
   photos: QueuePhoto[];
   selectedId: string | null;
@@ -77,6 +78,7 @@ export function Queue({
   filter: QueueFilter;
   onFilter: (f: QueueFilter) => void;
   synthetic: boolean;
+  emptyText?: string;
 }) {
   return (
     <section
@@ -115,7 +117,7 @@ export function Queue({
       <ul className="min-h-0 flex-1 overflow-y-auto">
         {photos.length === 0 && (
           <li className="p-4 text-sm text-ink-soft">
-            Brak zdjęć dla wybranych filtrów.
+            {emptyText ?? 'Brak zdjęć dla wybranych filtrów.'}
           </li>
         )}
         {photos.map((photo) => {

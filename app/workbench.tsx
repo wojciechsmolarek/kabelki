@@ -20,9 +20,9 @@ import {
   type Area,
   type Decision,
   type Photo,
-  type Status,
 } from '@/lib/inspection';
 import { key as addressKey, streetOf } from '@/lib/matching';
+import { getAreaPhotos } from './area-actions';
 import { saveReview, signOut } from './actions';
 import { AdminPanel } from './admin-panel';
 import { DecisionPanel, type Draft } from './decision-panel';
@@ -142,23 +142,62 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [extraPhotos, setExtraPhotos] = useState<Record<string, Photo[]>>({});
+  const [areaLoading, setAreaLoading] = useState(false);
+  const [areaLoadError, setAreaLoadError] = useState<string | null>(null);
   const objectUrls = useRef<string[]>([]);
 
   const allAreas = useMemo<Area[]>(() => {
-    if (localPhotos.length === 0) return areas;
-    return [
-      ...areas,
-      {
-        id: LOCAL_AREA_ID,
-        project: 'Pliki lokalne',
-        name: 'Własne zdjęcia',
-        canReview: true,
-        photos: localPhotos,
-      },
-    ];
-  }, [areas, localPhotos]);
+    const base: Area[] =
+      localPhotos.length === 0
+        ? areas
+        : [
+            ...areas,
+            {
+              id: LOCAL_AREA_ID,
+              project: 'Pliki lokalne',
+              name: 'Własne zdjęcia',
+              canReview: true,
+              photos: localPhotos,
+            },
+          ];
+    // Lazily fetched photos replace the empty placeholder of each area.
+    return base.map((a) =>
+      extraPhotos[a.id] ? { ...a, photos: extraPhotos[a.id] } : a,
+    );
+  }, [areas, localPhotos, extraPhotos]);
 
   const area = allAreas.find((a) => a.id === areaId) ?? allAreas[0];
+
+  const changeArea = useCallback(
+    async (id: string) => {
+      setAreaId(id);
+      setSelectedId(null);
+      setQuery('');
+      setFilter('all');
+      setAreaLoadError(null);
+      const target = allAreas.find((a) => a.id === id);
+      if (
+        demo ||
+        !target ||
+        target.id === LOCAL_AREA_ID ||
+        target.photos.length > 0
+      ) {
+        return;
+      }
+      setAreaLoading(true);
+      try {
+        const r = await getAreaPhotos(id);
+        if ('error' in r) setAreaLoadError(r.error);
+        else setExtraPhotos((s) => ({ ...s, [id]: r }));
+      } catch {
+        setAreaLoadError('Nie udało się wczytać zdjęć rejonu. Spróbuj ponownie.');
+      } finally {
+        setAreaLoading(false);
+      }
+    },
+    [allAreas, demo],
+  );
 
   // Demo decisions: hydrate once after mount — reading localStorage during
   // render would diverge from the SSR output. Persistence happens only in
@@ -406,12 +445,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
               value={area.id}
               aria-label="Rejon"
               disabled={saving}
-              onChange={(e) => {
-                setAreaId(e.target.value);
-                setSelectedId(null);
-                setQuery('');
-                setFilter('all');
-              }}
+              onChange={(e) => void changeArea(e.target.value)}
               className="h-11 w-full rounded-md border border-hairline bg-paper px-2 text-sm text-ink focus-visible:border-cobalt sm:w-auto sm:max-w-[360px]"
             >
               {allAreas.map((a) => (
@@ -547,7 +581,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
         />
         <select
           value={filter}
-          onChange={(e) => setFilter(e.target.value as Status | 'all')}
+          onChange={(e) => setFilter(e.target.value as QueueFilter)}
           aria-label="Filtruj po statusie"
           className="h-11 rounded-md border border-hairline bg-paper px-2 text-sm"
         >
@@ -571,6 +605,11 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
             filter={filter}
             onFilter={setFilter}
             synthetic={isSynthetic}
+            emptyText={
+              areaLoading
+                ? 'Wczytywanie zdjęć rejonu…'
+                : (areaLoadError ?? undefined)
+            }
           />
         </div>
 
