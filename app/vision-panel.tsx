@@ -238,7 +238,7 @@ function RealBody({
       `Zdjęcie zostanie wysłane jako pomniejszona kopia do OpenRouter i wybranego modelu zewnętrznego „${setting.modelId}” (serwery mogą być poza UE). ` +
       (paid
         ? 'Analiza może generować koszty na koncie organizacji. '
-        : '') +
+        : 'Darmowy model może wykorzystać zdjęcie do treningu. ') +
       'Dotychczasowa sugestia zostanie nadpisana. Kontynuować?';
     if (!window.confirm(msg)) return;
     setAnalyzing(true);

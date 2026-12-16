@@ -111,9 +111,16 @@ export async function analyzeImage(file: Blob, modelId: string, freeOnly: boolea
       model: selected.id,
       max_tokens: 1000,
       provider: {
-        data_collection: 'deny',
         allow_fallbacks: false,
-        ...(selected.free ? { max_price: { prompt: 0, completion: 0, request: 0, image: 0 } } : {}),
+        // Free endpoints exist only because the provider may train on the
+        // traffic — 'deny' excludes all of them (404). Keep the restriction
+        // for paid models; free still pins max_price to zero.
+        ...(selected.free
+          ? {
+              data_collection: 'allow',
+              max_price: { prompt: 0, completion: 0, request: 0, image: 0 },
+            }
+          : { data_collection: 'deny' }),
       },
       messages: [{ role: 'user', content: [
         { type: 'text', text: prompt },
