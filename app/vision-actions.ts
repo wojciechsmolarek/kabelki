@@ -156,7 +156,9 @@ export async function analyzePhoto(
   // Photo -> area -> project -> organization, all behind RLS.
   const { data: photo, error: pErr } = await supabase
     .from('photos')
-    .select('area_id, areas!inner(projects!inner(organization_id))')
+    .select(
+      'area_id, category, address, expected_color, areas!inner(projects!inner(organization_id))',
+    )
     .eq('id', photoId)
     .single();
   if (pErr || !photo) {
@@ -204,7 +206,11 @@ export async function analyzePhoto(
 
   let suggestion: Suggestion;
   try {
-    suggestion = await analyzeImage(blob, setting.model_id, setting.free_only);
+    suggestion = await analyzeImage(blob, setting.model_id, setting.free_only, {
+      address: (photo.address as string) ?? undefined,
+      category: (photo.category as string) ?? undefined,
+      expectedColor: (photo.expected_color as string) ?? undefined,
+    });
   } catch (e) {
     if (e instanceof RouterError) return { error: e.message };
     return { error: 'Analiza AI nie powiodła się. Spróbuj ponownie.' };
@@ -231,7 +237,12 @@ export interface BatchResult {
   failed: number;
   remaining: number;
   total: number;
+  skipped: number;
 }
+
+// Photos filed as "Nichts Davon" (none of the above) carry no inspection
+// evidence — analyzing them wastes calls.
+const SKIP_CATEGORY = 'Nichts Davon';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -240,7 +251,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // until remaining reaches 0; transient shared-pool 429s get one retry.
 export async function analyzeAreaBatch(
   areaId: string,
-  limit = 3,
+  limit = 4,
+  reanalyze = false,
 ): Promise<BatchResult | Err> {
   if (!supabaseConfigured() || !UUID_RE.test(areaId)) return ERR_GENERIC;
   if (!process.env.OPENROUTER_API_KEY) {
@@ -287,76 +299,91 @@ export async function analyzeAreaBatch(
 
   const { data: photoRows, error: phErr } = await supabase
     .from('photos')
-    .select('id')
+    .select('id, category, address, expected_color')
     .eq('area_id', areaId)
     .order('id')
     .limit(2000);
   if (phErr) return ERR_GENERIC;
-  const photoIds = (photoRows ?? []).map((p) => p.id as string);
-  const total = photoIds.length;
+  const relevant = (photoRows ?? []).filter(
+    (p) => p.category !== SKIP_CATEGORY,
+  );
+  const skipped = (photoRows ?? []).length - relevant.length;
+  const total = relevant.length;
 
+  const photoIds = relevant.map((p) => p.id as string);
   const done = new Set<string>();
-  for (let i = 0; i < photoIds.length; i += 200) {
-    const { data: sugRows } = await supabase
-      .from('photo_suggestions')
-      .select('photo_id')
-      .in('photo_id', photoIds.slice(i, i + 200));
-    for (const s of sugRows ?? []) done.add(s.photo_id as string);
+  if (!reanalyze) {
+    for (let i = 0; i < photoIds.length; i += 200) {
+      const { data: sugRows } = await supabase
+        .from('photo_suggestions')
+        .select('photo_id')
+        .in('photo_id', photoIds.slice(i, i + 200));
+      for (const s of sugRows ?? []) done.add(s.photo_id as string);
+    }
   }
-  const pending = photoIds.filter((id) => !done.has(id));
+  const pending = relevant.filter((p) => reanalyze || !done.has(p.id));
   const batch = pending.slice(0, Math.max(1, Math.min(10, limit)));
 
-  let processed = 0;
-  let failed = 0;
-  for (const id of batch) {
-    try {
-      const blob = await readPhoto(supabase, id);
-      if (!blob) {
-        failed++;
-        continue;
-      }
-      let suggestion: Suggestion;
+  const results = await Promise.all(
+    batch.map(async (photo): Promise<'ok' | 'failed'> => {
+      const id = photo.id as string;
       try {
-        suggestion = await analyzeImage(
-          blob,
-          setting.model_id,
-          setting.free_only,
-        );
-      } catch (e) {
-        if (e instanceof RouterError && e.sharedPool) {
-          await sleep(8000);
+        const blob = await readPhoto(supabase, id);
+        if (!blob) return 'failed';
+        let suggestion: Suggestion;
+        try {
           suggestion = await analyzeImage(
             blob,
             setting.model_id,
             setting.free_only,
+            {
+              address: (photo.address as string) ?? undefined,
+              category: (photo.category as string) ?? undefined,
+              expectedColor: (photo.expected_color as string) ?? undefined,
+            },
           );
-        } else {
-          throw e;
+        } catch (e) {
+          if (e instanceof RouterError && e.sharedPool) {
+            await sleep(8000);
+            suggestion = await analyzeImage(
+              blob,
+              setting.model_id,
+              setting.free_only,
+              {
+                address: (photo.address as string) ?? undefined,
+                category: (photo.category as string) ?? undefined,
+                expectedColor: (photo.expected_color as string) ?? undefined,
+              },
+            );
+          } else {
+            throw e;
+          }
         }
+        const { error: uErr } = await supabase
+          .from('photo_suggestions')
+          .upsert(
+            {
+              photo_id: id,
+              model: suggestion.model,
+              body: suggestion.text,
+              verdict: suggestion.verdict,
+              analyzed_at: new Date().toISOString(),
+            },
+            { onConflict: 'photo_id' },
+          );
+        return uErr ? 'failed' : 'ok';
+      } catch {
+        return 'failed';
       }
-      const { error: uErr } = await supabase
-        .from('photo_suggestions')
-        .upsert(
-          {
-            photo_id: id,
-            model: suggestion.model,
-            body: suggestion.text,
-            verdict: suggestion.verdict,
-            analyzed_at: new Date().toISOString(),
-          },
-          { onConflict: 'photo_id' },
-        );
-      if (uErr) failed++;
-      else processed++;
-    } catch {
-      failed++;
-    }
-  }
+    }),
+  );
+  const processed = results.filter((r) => r === 'ok').length;
 
   return {
     processed,
-    failed,
+    failed: results.length - processed,
     remaining: pending.length - processed,
     total,
+    skipped,
   };
 }

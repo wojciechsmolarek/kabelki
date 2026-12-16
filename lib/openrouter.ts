@@ -4,6 +4,14 @@ export type VisionModel = { id: string; name: string; free: boolean };
 export type AiVerdict = 'ok' | 'warn' | 'unclear';
 export type Suggestion = { model: string; text: string; verdict: AiVerdict | null };
 
+// Record metadata handed to the model so the verdict verifies the plan,
+// not just describes the picture.
+export type PhotoContext = {
+  address?: string;
+  category?: string;
+  expectedColor?: string;
+};
+
 export class RouterError extends Error {
   sharedPool = false;
 }
@@ -106,13 +114,25 @@ async function preview(file: Blob) {
   }
 }
 
-export async function analyzeImage(file: Blob, modelId: string, freeOnly: boolean): Promise<Suggestion> {
+export async function analyzeImage(
+  file: Blob,
+  modelId: string,
+  freeOnly: boolean,
+  context?: PhotoContext,
+): Promise<Suggestion> {
   const key = process.env.OPENROUTER_API_KEY?.trim();
   if (!key) throw new RouterError('Brak klucza OpenRouter na serwerze.');
   const selected = (await listVisionModels()).find((model) => model.id === modelId);
   if (!selected || (freeOnly && !selected.free)) {
     throw new RouterError('Model jest niedostępny lub przestał być bezpłatny. Poproś administratora o zmianę.');
   }
+  const ctx = context && (context.address || context.category || context.expectedColor)
+    ? `\nKontekst rekordu: ${[
+        context.address && `adres "${context.address}"`,
+        context.category && `kategoria "${context.category}"`,
+        context.expectedColor && `planowana mikrorurka "${context.expectedColor}"`,
+      ].filter(Boolean).join(', ')}. Gdy podano planowaną mikrorurkę, porównaj ją z widocznym kolorem rurki i uwzględnij rozbieżność w werdykcie.`
+    : '';
   const url = await preview(file);
   const response = await request('chat/completions', {
     method: 'POST',
@@ -133,7 +153,7 @@ export async function analyzeImage(file: Blob, modelId: string, freeOnly: boolea
           : { data_collection: 'deny' }),
       },
       messages: [{ role: 'user', content: [
-        { type: 'text', text: prompt },
+        { type: 'text', text: prompt + ctx },
         { type: 'image_url', image_url: { url } },
       ] }],
     }),

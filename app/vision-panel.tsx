@@ -169,6 +169,7 @@ function RealBody({
     done: number;
     failed: number;
     total: number;
+    skipped: number;
   } | null>(null);
 
   useEffect(() => {
@@ -255,32 +256,37 @@ function RealBody({
     }
   }, [setting, unsaved, photo.id]);
 
-  const analyzeArea = useCallback(async () => {
-    if (!setting || unsaved || batchRunning) return;
-    setBatchRunning(true);
-    setError(null);
-    let done = 0;
-    let failed = 0;
-    let total = area.photos.length;
-    setBatch({ done, failed, total });
-    try {
-      for (;;) {
-        const r = await analyzeAreaBatch(area.id, 3);
-        if (isErr(r)) {
-          setError(r.error);
-          break;
+  const analyzeArea = useCallback(
+    async (reanalyze: boolean) => {
+      if (!setting || unsaved || batchRunning) return;
+      setBatchRunning(true);
+      setError(null);
+      let done = 0;
+      let failed = 0;
+      let total = area.photos.length;
+      let skipped = 0;
+      setBatch({ done, failed, total, skipped });
+      try {
+        for (;;) {
+          const r = await analyzeAreaBatch(area.id, 4, reanalyze);
+          if (isErr(r)) {
+            setError(r.error);
+            break;
+          }
+          total = r.total;
+          skipped = r.skipped;
+          done += r.processed;
+          failed += r.failed;
+          setBatch({ done, failed, total, skipped });
+          if (r.remaining <= 0 || r.processed === 0) break;
         }
-        total = r.total;
-        done += r.processed;
-        failed += r.failed;
-        setBatch({ done, failed, total });
-        if (r.remaining <= 0 || r.processed === 0) break;
+      } finally {
+        setBatchRunning(false);
+        router.refresh();
       }
-    } finally {
-      setBatchRunning(false);
-      router.refresh();
-    }
-  }, [setting, unsaved, batchRunning, area.id, area.photos.length, router]);
+    },
+    [setting, unsaved, batchRunning, area.id, area.photos.length, router],
+  );
 
   if (loading) {
     return (
@@ -407,11 +413,12 @@ function RealBody({
           <p className="mt-2 text-sm text-ink-soft" role="status">
             Przeanalizowano {batch.done} / {batch.total}
             {batch.failed > 0 && ` · błędów: ${batch.failed}`}
+            {batch.skipped > 0 && ` · pominięto: ${batch.skipped}`}
           </p>
         )}
         <button
           type="button"
-          onClick={analyzeArea}
+          onClick={() => analyzeArea(false)}
           disabled={
             batchRunning ||
             analyzing ||
@@ -431,6 +438,16 @@ function RealBody({
             ? 'Analizuję rejon…'
             : `Analizuj rejon (${area.photos.length})`}
         </button>
+        {!batchRunning && (suggestion || (batch && batch.done > 0)) && (
+          <button
+            type="button"
+            onClick={() => analyzeArea(true)}
+            disabled={analyzing || savingSettings}
+            className="mt-2 w-full text-center text-[11px] text-ink-soft underline underline-offset-2 hover:text-ink"
+          >
+            Przeanalizuj wszystkie ponownie
+          </button>
+        )}
         <p className="mt-2 text-center text-[11px] leading-4 text-ink-soft">
           AI oznaczy każde zdjęcie werdyktem — pozycje wymagające uwagi
           znajdziesz filtrem „AI: do uwagi” w kolejce. Nie zamykaj okna podczas
