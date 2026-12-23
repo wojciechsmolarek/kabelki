@@ -153,6 +153,32 @@ before(async () => {
   );
   await db.exec(sql8);
 
+  const sql9 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0009_analysis.sql',
+    ),
+    'utf8',
+  );
+  await db.exec(sql9);
+
+  const sql10 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0010_deepup_layers.sql',
+    ),
+    'utf8',
+  )
+    .replace(/extensions\.geometry\(Geometry,\s*4326\)/, 'text')
+    .replace(/create index deepup_features_gix.*\n/, '');
+  await db.exec(sql10);
+
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.
   const bootstrap = readFileSync(
@@ -513,4 +539,154 @@ test('vision: org settings and photo suggestions', async () => {
       0,
     );
   });
+});
+
+test('suggestion history: archiving, metadata-only skip, group exclusion', async () => {
+  const hash = 'a'.repeat(64);
+  // Legacy insert (no version, no hash) by the assigned controller.
+  await asUser(U.ctrl, async () => {
+    await q(
+      `insert into public.photo_suggestions (photo_id, model, body)
+       values ('${PH5}','test/model-b','legacy-body')`,
+    );
+  });
+
+  // Structured v1 update archives the old row verbatim.
+  await asUser(U.ctrl, async () => {
+    await q(
+      `update public.photo_suggestions
+       set body='v1-body', analyzed_at=now(), analysis_version=1,
+           observations='{"category":"unknown"}'::jsonb,
+           source_hash='${hash}', source_modified_at=now()
+       where photo_id='${PH5}'`,
+    );
+    const hist = await q(
+      `select snapshot from public.photo_suggestion_history where photo_id='${PH5}'`,
+    );
+    assert.equal(hist.length, 1, 'update must archive exactly one snapshot');
+    assert.equal((hist[0].snapshot as Row).body, 'legacy-body');
+  });
+
+  // Metadata-only change (source timestamp refresh) must not archive again.
+  await asUser(U.ctrl, async () => {
+    await q(
+      `update public.photo_suggestions
+       set source_modified_at=now() + interval '1 hour'
+       where photo_id='${PH5}'`,
+    );
+    const hist = await q(
+      `select id from public.photo_suggestion_history where photo_id='${PH5}'`,
+    );
+    assert.equal(hist.length, 1, 'metadata-only update must not archive');
+  });
+
+  // Body change archives once more — snapshot keeps the pre-update body.
+  await asUser(U.ctrl, async () => {
+    await q(
+      `update public.photo_suggestions set body='v2-body' where photo_id='${PH5}'`,
+    );
+    const hist = await q(
+      `select snapshot from public.photo_suggestion_history where photo_id='${PH5}' order by id`,
+    );
+    assert.equal(hist.length, 2);
+    assert.equal((hist[1].snapshot as Row).body, 'v1-body');
+  });
+
+  // Reviewer of the area can read the history; group role sees nothing.
+  await asUser(U.ctrl2, async () => {
+    const hist = await q(
+      `select id from public.photo_suggestion_history where photo_id='${PH5}'`,
+    );
+    assert.equal(hist.length, 2);
+  });
+  await asUser(U.grp, async () => {
+    assert.equal(
+      (await q('select id from public.photo_suggestion_history')).length,
+      0,
+      'group role must not read suggestion history',
+    );
+  });
+
+  // Nobody outside the org sees anything either.
+  await asUser(U.nobody, async () => {
+    assert.equal(
+      (await q('select id from public.photo_suggestion_history')).length,
+      0,
+    );
+  });
+});
+
+test('deepup layers: staged snapshots invisible until published, admin-only', async () => {
+  const snap1 = 'a'.repeat(64);
+  const snap2 = 'b'.repeat(64);
+  const fids = (rows: Row[]) => rows.map((r) => String(r.fid)).sort();
+  const feat = (snapshot: string, fid: string) =>
+    `insert into public.deepup_features (project_id, layer, snapshot, fid, geom, attrs)
+     values ('${P1}','marker','${snapshot}','${fid}','SRID=4326;POINT(11 51)','{}')`;
+
+  // Admin stages a snapshot — not yet published, current view must be empty.
+  await asUser(U.admin, async () => {
+    await q(feat(snap1, 'm1'));
+    await q(feat(snap1, 'm2'));
+    assert.equal(
+      (await q('select fid from public.current_deepup_features')).length,
+      0,
+      'staged rows must not be current before publication',
+    );
+    // Publish pointer.
+    await q(
+      `insert into public.deepup_layers (project_id, layer, snapshot, feature_count, missing_geom)
+       values ('${P1}','marker','${snap1}',2,0)`,
+    );
+    const cur = await q('select fid from public.current_deepup_features');
+    assert.deepEqual(fids(cur), ['m1', 'm2']);
+  });
+
+  // Idempotent re-staging of the same rows must not fail the import.
+  await asUser(U.admin, async () => {
+    await q(
+      `insert into public.deepup_features (project_id, layer, snapshot, fid, geom, attrs)
+       values ('${P1}','marker','${snap1}','m1','SRID=4326;POINT(11 51)','{}')
+       on conflict (project_id,layer,snapshot,fid) do nothing`,
+    );
+    assert.equal(
+      (await q(`select fid from public.deepup_features where snapshot='${snap1}'`)).length,
+      2,
+    );
+  });
+
+  // A partially staged second snapshot must not mask the published one until
+  // the pointer actually switches.
+  await asUser(U.admin, async () => {
+    await q(feat(snap2, 'm3'));
+    const cur = await q('select fid from public.current_deepup_features');
+    assert.deepEqual(fids(cur), ['m1', 'm2'], 'partial snapshot must not leak');
+    await q(
+      `update public.deepup_layers set snapshot='${snap2}', feature_count=1
+       where project_id='${P1}' and layer='marker'`,
+    );
+    assert.deepEqual(fids(await q('select fid from public.current_deepup_features')), ['m3']);
+  });
+
+  // Controller (non-admin), group and foreign admin: no read, no write.
+  for (const user of [U.ctrl, U.grp, U.other]) {
+    await asUser(user, async () => {
+      assert.equal(
+        (await q('select fid from public.deepup_features')).length,
+        0,
+      );
+      assert.equal(
+        (await q('select fid from public.current_deepup_features')).length,
+        0,
+      );
+      assert.equal(
+        (await q('select layer from public.deepup_layers')).length,
+        0,
+      );
+      assert.ok(
+        await denied(() => q(feat('c'.repeat(64), 'x'))),
+        'non-admin insert must fail',
+      );
+    });
+  }
 });

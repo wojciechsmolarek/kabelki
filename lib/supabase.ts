@@ -1,5 +1,6 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
+import { cacheState, parseObservations } from '@/lib/analysis';
 import type { Area, Decision, Photo, PlanEntry } from '@/lib/inspection';
 import { key as addressKey, streetOf } from '@/lib/matching';
 
@@ -77,11 +78,15 @@ async function paginateFast<T>(
 }
 
 const PHOTO_COLS =
-  'id, area_id, address, category, captured_at, expected_color, observed_color, depth_cm, crossing';
+  'id, area_id, address, category, captured_at, expected_color, observed_color, depth_cm, crossing, source_modified_at';
 
 interface SuggestionRow {
   photo_id: string;
   verdict: 'ok' | 'warn' | 'unclear' | null;
+  analysis_version: number | null;
+  observations: unknown;
+  source_modified_at: string | null;
+  source_hash: string | null;
 }
 
 interface ProfileRow {
@@ -97,10 +102,8 @@ function decoratePhotos(
   suggestionRows: SuggestionRow[],
   emailByUser: Map<string, string>,
 ): Photo[] {
-  const verdictByPhoto = new Map(
-    suggestionRows
-      .filter((r) => r.verdict)
-      .map((r) => [r.photo_id, r.verdict!] as const),
+  const suggestionByPhoto = new Map(
+    suggestionRows.map((r) => [r.photo_id, r] as const),
   );
   const reviewByPhoto = new Map<string, Decision>(
     reviewRows.map((r) => [
@@ -113,19 +116,35 @@ function decoratePhotos(
       },
     ]),
   );
-  return photoRows.map((p) => ({
-    id: p.id,
-    address: p.address ?? '',
-    category: p.category ?? '',
-    capturedAt: p.captured_at ?? '',
-    src: `/photos/${p.id}`,
-    expectedColor: p.expected_color ?? undefined,
-    observedColor: p.observed_color ?? undefined,
-    depthCm: p.depth_cm ?? undefined,
-    crossing: p.crossing ?? undefined,
-    review: reviewByPhoto.get(p.id),
-    aiVerdict: verdictByPhoto.get(p.id),
-  }));
+  return photoRows.map((p) => {
+    const sug = suggestionByPhoto.get(p.id);
+    const observations = sug
+      ? (parseObservations(sug.observations) ?? undefined)
+      : undefined;
+    // Stale, legacy and unparseable rows stay visible but are flagged — an
+    // outdated verdict must never present as a clean green read.
+    const outdated = sug
+      ? !observations ||
+        cacheState(sug, p.source_modified_at ?? null) !== 'current'
+      : false;
+    return {
+      id: p.id,
+      address: p.address ?? '',
+      category: p.category ?? '',
+      capturedAt: p.captured_at ?? '',
+      src: `/photos/${p.id}`,
+      expectedColor: p.expected_color ?? undefined,
+      observedColor: p.observed_color ?? undefined,
+      depthCm: p.depth_cm ?? undefined,
+      crossing: p.crossing ?? undefined,
+      review: reviewByPhoto.get(p.id),
+      // Legacy rows predate the verdict column — surface them as unclear
+      // rather than letting them vanish into "no analysis".
+      aiVerdict: sug ? (sug.verdict ?? 'unclear') : undefined,
+      aiObservations: observations,
+      aiOutdated: outdated || undefined,
+    };
+  });
 }
 
 // Photos (with reviews + AI verdicts) for a single area — loaded lazily when
@@ -163,7 +182,10 @@ export async function loadAreaPhotos(
       () =>
         supabase
           .from('photo_suggestions')
-          .select('photo_id, verdict, photos!inner(area_id)')
+          // '*' rather than explicit cache columns: on a database still at
+          // 0008 the explicit list would error the whole query and lock
+          // reviewers out; missing keys simply parse as absent here.
+          .select('*, photos!inner(area_id)')
           .eq('photos.area_id', areaId)
           .order('photo_id') as unknown as Builder<SuggestionRow>,
     ),
@@ -175,6 +197,35 @@ export async function loadAreaPhotos(
     (profileRes.data ?? []).map((r) => [r.user_id, r.email] as const),
   );
   return decoratePhotos(photoRows, reviewRows, suggestionRows, emailByUser);
+}
+
+// Full QField plan for one project, under RLS. Ordering by id keeps
+// pagination deterministic; fetched per batch in vision actions, never cached.
+export async function loadProjectPlan(
+  supabase: SupabaseClient,
+  projectId: string,
+): Promise<PlanEntry[]> {
+  const rows = await paginate<{
+    address: string;
+    color_subduct: string | null;
+    bundle: string | null;
+  }>(
+    () =>
+      supabase
+        .from('plan_addresses')
+        .select('address, color_subduct, bundle')
+        .eq('project_id', projectId)
+        .order('id') as unknown as Builder<{
+        address: string;
+        color_subduct: string | null;
+        bundle: string | null;
+      }>,
+  );
+  return rows.map((r) => ({
+    address: r.address,
+    color: r.color_subduct,
+    bundle: r.bundle,
+  }));
 }
 
 interface AreaRow {
@@ -193,6 +244,7 @@ interface PhotoRow {
   observed_color: string | null;
   depth_cm: number | null;
   crossing: boolean | null;
+  source_modified_at: string | null;
 }
 
 interface ReviewRow {

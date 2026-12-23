@@ -45,6 +45,15 @@ export const aiVerdictMeta: Record<
   },
 };
 
+// Stale or legacy analyses never render green — they mean the verdict no
+// longer describes the current bytes.
+export const aiOutdatedMeta = {
+  label: 'AI: nieaktualne',
+  className: 'text-warn',
+  dot: 'bg-warn',
+  chip: 'border-warn/40 bg-warn/10',
+};
+
 const filters: { value: QueueFilter; label: string }[] = [
   { value: 'all', label: 'Wszystkie' },
   { value: 'ai_warn', label: 'AI: do uwagi' },
@@ -130,7 +139,7 @@ export function Queue({
                 type="button"
                 onClick={() => onSelect(photo.id)}
                 aria-current={selected}
-                aria-label={`${photo.nr ? `nr ${photo.nr} · ` : ''}${photo.address}, ${photo.category}, ${statusLabels[status]}${photo.aiVerdict ? `, ${aiVerdictMeta[photo.aiVerdict].label}` : ''}`}
+                aria-label={`${photo.nr ? `nr ${photo.nr} · ` : ''}${photo.address}, ${photo.category}, ${statusLabels[status]}${photo.aiVerdict ? `, ${photo.aiOutdated ? aiOutdatedMeta.label : aiVerdictMeta[photo.aiVerdict].label}` : ''}`}
                 className={`flex min-h-14 w-full items-center gap-3 border-b border-hairline px-3 py-2 text-left transition-colors focus-visible:bg-cobalt-wash ${
                   selected ? 'bg-cobalt-wash' : 'hover:bg-paper'
                 }`}
@@ -159,9 +168,9 @@ export function Queue({
                 </span>
                 {photo.aiVerdict && (
                   <span
-                    title={aiVerdictMeta[photo.aiVerdict].label}
+                    title={photo.aiOutdated ? aiOutdatedMeta.label : aiVerdictMeta[photo.aiVerdict].label}
                     aria-hidden="true"
-                    className={`size-2 shrink-0 rounded-full ${aiVerdictMeta[photo.aiVerdict].dot}`}
+                    className={`size-2 shrink-0 rounded-full ${photo.aiOutdated ? aiOutdatedMeta.dot : aiVerdictMeta[photo.aiVerdict].dot}`}
                   />
                 )}
                 <span

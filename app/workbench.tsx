@@ -10,6 +10,7 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   checksFor,
@@ -21,7 +22,8 @@ import {
   type Decision,
   type Photo,
 } from '@/lib/inspection';
-import { key as addressKey, streetOf } from '@/lib/matching';
+import { observationWarnings } from '@/lib/analysis';
+import { photoPlan } from '@/lib/matching';
 import { getAreaPhotos } from './area-actions';
 import { saveReview, signOut } from './actions';
 import { AdminPanel } from './admin-panel';
@@ -169,6 +171,32 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
 
   const area = allAreas.find((a) => a.id === areaId) ?? allAreas[0];
 
+  const applyAreaPhotos = useCallback(
+    (id: string, r: Photo[] | { error: string }) => {
+      if ('error' in r) setAreaLoadError(r.error);
+      else setExtraPhotos((s) => ({ ...s, [id]: r }));
+    },
+    [],
+  );
+
+  const router = useRouter();
+
+  // AI results changed server-side suggestions embedded in the photos. The
+  // first area comes from server props — refreshing there re-fetches them;
+  // other areas live only in the client-side cache, so re-fetch directly.
+  const refreshResults = useCallback(() => {
+    if (!area) return;
+    if (area.id === areas[0]?.id) {
+      router.refresh();
+      return;
+    }
+    void getAreaPhotos(area.id)
+      .then((r) => {
+        applyAreaPhotos(area.id, r);
+      })
+      .catch(() => setAreaLoadError('Nie udało się odświeżyć wyników AI.'));
+  }, [area, areas, router, applyAreaPhotos]);
+
   const changeArea = useCallback(
     async (id: string) => {
       setAreaId(id);
@@ -188,15 +216,14 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
       setAreaLoading(true);
       try {
         const r = await getAreaPhotos(id);
-        if ('error' in r) setAreaLoadError(r.error);
-        else setExtraPhotos((s) => ({ ...s, [id]: r }));
+        applyAreaPhotos(id, r);
       } catch {
         setAreaLoadError('Nie udało się wczytać zdjęć rejonu. Spróbuj ponownie.');
       } finally {
         setAreaLoading(false);
       }
     },
-    [allAreas, demo],
+    [allAreas, demo, applyAreaPhotos],
   );
 
   // Demo decisions: hydrate once after mount — reading localStorage during
@@ -227,11 +254,29 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
   const mergedPhotos = useMemo<NumberedPhoto[]>(() => {
     if (!area) return [];
     const overrides = decisionsFor(area);
-    return area.photos.map((p, i) => ({
-      ...p,
-      nr: i + 1,
-      review: overrides[p.id] ?? p.review,
-    }));
+    return area.photos.map((p, i) => {
+      // Deterministic rule warnings run only on current, non-stale
+      // observations. They can downgrade a clean AI verdict to warn, never
+      // upgrade anything, and never touch the manual review.
+      let aiVerdict = p.aiVerdict;
+      let aiWarnings: string[] | undefined;
+      if (p.aiObservations && !p.aiOutdated) {
+        const match = photoPlan(area.plan ?? [], p.address);
+        aiWarnings = observationWarnings(
+          p.aiObservations,
+          match?.color,
+          match?.bundle,
+        );
+        if (aiVerdict === 'ok' && aiWarnings.length > 0) aiVerdict = 'warn';
+      }
+      return {
+        ...p,
+        nr: i + 1,
+        review: overrides[p.id] ?? p.review,
+        aiVerdict,
+        aiWarnings,
+      };
+    });
   }, [area, decisionsFor]);
 
   const filtered = useMemo(() => {
@@ -240,11 +285,11 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
       const match =
         filter === 'all' ||
         (filter === 'ai_warn'
-          ? p.aiVerdict === 'warn' || p.aiVerdict === 'unclear'
+          ? p.aiVerdict === 'warn' || p.aiVerdict === 'unclear' || p.aiOutdated === true
           : filter === 'ai_ok'
-            ? p.aiVerdict === 'ok'
+            ? p.aiVerdict === 'ok' && !p.aiOutdated
             : filter === 'ai_none'
-              ? p.aiVerdict == null
+              ? p.aiVerdict == null && !p.aiOutdated
               : statusOf(p) === filter);
       return (
         match &&
@@ -424,9 +469,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
     ? checksFor(current, isSynthetic ? rosslebenDepth : undefined)
     : [];
   const planEntry = current
-    ? (area.plan?.find(
-        (p) => addressKey(streetOf(p.address)) === addressKey(streetOf(current.address)),
-      ) ?? null)
+    ? (photoPlan(area.plan ?? [], current.address) ?? null)
     : null;
   const currentIndex = current ? filtered.findIndex((p) => p.id === current.id) : -1;
   const status = current ? statusOf(current) : 'pending';
@@ -461,7 +504,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
             </span>
           ) : (
             <div className="order-2 ml-auto flex items-center gap-2 sm:order-3 sm:ml-0">
-              <AdminPanel organizationId={area.organizationId} />
+              {area.isAdmin && <AdminPanel organizationId={area.organizationId} />}
               <form action={signOut}>
               <button
                 type="submit"
@@ -520,6 +563,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
                 area={area}
                 photo={current}
                 demo={demo}
+                onResults={refreshResults}
               />
             )}
             <button

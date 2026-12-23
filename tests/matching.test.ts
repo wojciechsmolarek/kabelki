@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { readPlan } from "../lib/geopackage";
-import { compareAddresses, projectPoint, readExecution, type PlannedAddress } from "../lib/matching";
+import { compareAddresses, photoPlan, projectPoint, readExecution, type PlannedAddress } from "../lib/matching";
 
 const input = {
   type: "FeatureCollection",
@@ -70,4 +70,19 @@ test("wrong project, unknown CRS, duplicate feature and incomplete WFS page fail
   assert.throws(() => readExecution({
     ...input, numberMatched: 2, features: [...input.features, ...input.features],
   }, "p1"), /fid/);
+});
+
+test("photoPlan resolves a unique postcoded plan row, never ambiguous colors", () => {
+  const plan = [
+    { address: "Reitbahn 4, 06571 Wiehe", color: "Red2", bundle: "OR/RT" },
+    { address: "Gartenweg 3", color: "Green1", bundle: null },
+  ];
+  assert.equal(photoPlan(plan, "Reitbahn 4"), plan[0]);
+  assert.equal(photoPlan(plan, "Reitbahn 4, 06571 Wiehe"), plan[0]);
+  assert.equal(photoPlan(plan, "reitbahn 4 "), plan[0]);
+  assert.equal(photoPlan(plan, "Bergstraße 1"), undefined);
+  assert.equal(photoPlan(plan, ""), undefined);
+  const duplicate = [...plan, { ...plan[0], color: "Blue1" }];
+  assert.equal(photoPlan(duplicate, "Reitbahn 4"), undefined);
+  assert.equal(photoPlan([], "Reitbahn 4"), undefined);
 });

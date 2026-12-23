@@ -16,6 +16,8 @@ export type Decision = {
 
 export type AiVerdict = 'ok' | 'warn' | 'unclear';
 
+import type { Observations } from './analysis';
+
 export type Photo = {
   id: string;
   address: string;
@@ -26,8 +28,12 @@ export type Photo = {
   observedColor?: string;
   depthCm?: number;
   crossing?: boolean;
+  alongRoad?: boolean;
   review?: Decision;
   aiVerdict?: AiVerdict;
+  aiObservations?: Observations;
+  aiOutdated?: boolean;
+  aiWarnings?: string[];
 };
 
 export type PlanEntry = {
@@ -50,10 +56,15 @@ export type Area = {
 // Pilot rules apply to Roßleben only. A missing rule must not silently pass a check.
 export type DepthRules = {
   lineCm: number;
+  alongRoadCm: number;
   crossingCm: number;
 };
 
-export const rosslebenDepth: DepthRules = { lineCm: 40, crossingCm: 80 };
+export const rosslebenDepth: DepthRules = {
+  lineCm: 45,
+  alongRoadCm: 60,
+  crossingCm: 80,
+};
 
 export function isDecision(value: unknown): value is Decision {
   return (
@@ -99,8 +110,13 @@ export function checksFor(photo: Photo, rules?: DepthRules): Check[] {
   }
   if (photo.depthCm != null) {
     const label = "Głębokość wykopu";
+    // A non-crossing trench is not automatically the standard line: without
+    // alongRoad evidence there is no applicable threshold at all.
     const threshold = photo.crossing == null ? undefined
-      : photo.crossing ? rules?.crossingCm : rules?.lineCm;
+      : photo.crossing ? rules?.crossingCm
+      : photo.alongRoad === true ? rules?.alongRoadCm
+      : photo.alongRoad === false ? rules?.lineCm
+      : undefined;
     if (!Number.isFinite(photo.depthCm) || photo.depthCm <= 0) {
       checks.push({ label, level: "unknown", detail: "Brak wiarygodnego pomiaru." });
     } else if (threshold == null || !Number.isFinite(threshold) || threshold <= 0) {

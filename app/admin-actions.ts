@@ -6,6 +6,8 @@ import {
   iterateWfs,
   listProjects,
 } from '@/lib/deepup';
+import { createHash } from 'node:crypto';
+import { layers, mapLayerFeature, type Layer } from '@/lib/deepup-layers';
 import { mapPhotoFeature, type MappedPhoto } from '@/lib/deepup-sync';
 import { readPlan } from '@/lib/geopackage';
 import { key as addressKey, streetOf } from '@/lib/matching';
@@ -57,6 +59,44 @@ async function adminOrgIds(supabase: Client): Promise<string[]> {
   return data.filter((v): v is string => typeof v === 'string' && UUID_RE.test(v));
 }
 
+// Shared auth + project + link resolution for every DeepUp-backed sync.
+async function linkedProject(
+  projectId: string,
+): Promise<{ supabase: Client; deepupId: string } | Err> {
+  const ctx = await userAndClient();
+  if ('error' in ctx) return ctx;
+  const { supabase } = ctx;
+  if (!UUID_RE.test(projectId)) return ERR_GENERIC;
+  if (!deepupConfigured()) return ERR_NO_DEEPUP;
+
+  const { data: project } = await supabase
+    .from('projects')
+    .select('id, organization_id')
+    .eq('id', projectId)
+    .maybeSingle();
+  if (!project) return { error: 'Projekt nie istnieje lub jest niedostępny.' };
+  if (!(await adminOrgIds(supabase)).includes(project.organization_id)) {
+    return ERR_ADMIN;
+  }
+
+  const { data: link } = await supabase
+    .from('project_links')
+    .select('deepup_id')
+    .eq('project_id', projectId)
+    .maybeSingle();
+  if (!link?.deepup_id) {
+    return { error: 'Projekt nie jest połączony z DeepUp.' };
+  }
+  return { supabase, deepupId: link.deepup_id };
+}
+
+export interface LayerStat {
+  layer: string;
+  count: number;
+  missing: number;
+  syncedAt: string;
+}
+
 export interface DiscoveredProject {
   deepupId: string;
   name: string;
@@ -64,6 +104,7 @@ export interface DiscoveredProject {
   linkedProjectId: string | null;
   linkedName: string | null;
   qfieldId: string | null;
+  layerStats?: LayerStat[];
 }
 
 export interface Discovery {
@@ -126,6 +167,28 @@ export async function discoverProjects(): Promise<Discovery | Err> {
     }
   }
 
+  // Last published geometry sync per layer, for the reopen view. A missing
+  // migration (or any read error) must not break discovery — stats are
+  // optional enrichment, never a blocker.
+  const statsByProject = new Map<string, LayerStat[]>();
+  const linkedIds = [...new Set([...linked.values()].map((l) => l.id))];
+  if (linkedIds.length > 0) {
+    const { data: statRows } = await supabase
+      .from('deepup_layers')
+      .select('project_id, layer, feature_count, missing_geom, synced_at')
+      .in('project_id', linkedIds);
+    for (const row of statRows ?? []) {
+      const list = statsByProject.get(row.project_id as string) ?? [];
+      list.push({
+        layer: row.layer as string,
+        count: row.feature_count as number,
+        missing: row.missing_geom as number,
+        syncedAt: row.synced_at as string,
+      });
+      statsByProject.set(row.project_id as string, list);
+    }
+  }
+
   return {
     orgs,
     configured: true,
@@ -138,6 +201,7 @@ export async function discoverProjects(): Promise<Discovery | Err> {
         linkedProjectId: l?.id ?? null,
         linkedName: l?.name ?? null,
         qfieldId: l?.qfieldId ?? null,
+        layerStats: l ? statsByProject.get(l.id) : undefined,
       };
     }),
   };
@@ -205,30 +269,9 @@ export interface SyncResult {
 // street-level areas and upserts metadata rows. Binaries stay in DeepUp;
 // object_path 'deepup:<fid>' resolves them on demand through readPhoto.
 export async function syncPhotos(projectId: string): Promise<SyncResult | Err> {
-  const ctx = await userAndClient();
+  const ctx = await linkedProject(projectId);
   if ('error' in ctx) return ctx;
-  const { supabase } = ctx;
-  if (!UUID_RE.test(projectId)) return ERR_GENERIC;
-  if (!deepupConfigured()) return ERR_NO_DEEPUP;
-
-  const { data: project } = await supabase
-    .from('projects')
-    .select('id, organization_id')
-    .eq('id', projectId)
-    .maybeSingle();
-  if (!project) return { error: 'Projekt nie istnieje lub jest niedostępny.' };
-  if (!(await adminOrgIds(supabase)).includes(project.organization_id)) {
-    return ERR_ADMIN;
-  }
-
-  const { data: link } = await supabase
-    .from('project_links')
-    .select('deepup_id')
-    .eq('project_id', projectId)
-    .maybeSingle();
-  if (!link?.deepup_id) {
-    return { error: 'Projekt nie jest połączony z DeepUp.' };
-  }
+  const { supabase, deepupId } = ctx;
 
   const { data: run } = await supabase
     .from('sync_runs')
@@ -248,15 +291,21 @@ export async function syncPhotos(projectId: string): Promise<SyncResult | Err> {
   const mapped: MappedPhoto[] = [];
   try {
     for await (const features of iterateWfs('photo_v1', {
-      projectId: link.deepup_id,
+      projectId: deepupId,
       pageSize: 2000,
     })) {
       for (const f of features) {
         const row = mapPhotoFeature(f);
-        if (row) mapped.push(row);
-        if (mapped.length >= MAX_SYNC) break;
+        // A feature we cannot map must abort the import — silently dropping
+        // photos would present an incomplete project as complete.
+        if (!row) {
+          throw new DeepUpError('DeepUp zwrócił zdjęcie, którego nie można zinterpretować.');
+        }
+        mapped.push(row);
+        if (mapped.length > MAX_SYNC) {
+          throw new DeepUpError(`Projekt przekracza limit ${MAX_SYNC} zdjęć.`);
+        }
       }
-      if (mapped.length >= MAX_SYNC) break;
     }
   } catch (e) {
     await finish('error', {
@@ -295,6 +344,14 @@ export async function syncPhotos(projectId: string): Promise<SyncResult | Err> {
   const idByName = new Map(areaIds.map((a) => [a.name, a.id as string]));
   const nameByKey = new Map([...areasByName].map(([n, k]) => [k, n]));
 
+  const unresolved = mapped.filter(
+    (m) => !idByName.get(nameByKey.get(m.areaKey) ?? ''),
+  ).length;
+  if (unresolved > 0) {
+    await finish('error', { error: 'areas_unresolved', count: unresolved });
+    return { error: 'Nie udało się przypisać zdjęć do rejonów.' };
+  }
+
   const photoRows = mapped
     .map((m) => {
       const areaId = idByName.get(nameByKey.get(m.areaKey) ?? '');
@@ -328,6 +385,126 @@ export async function syncPhotos(projectId: string): Promise<SyncResult | Err> {
 
   await finish('done', { areas: areaRows.length, photos: photoRows.length });
   return { ok: true, areas: areaRows.length, photos: photoRows.length };
+}
+
+// ---------------------------------------------------------------------------
+// DeepUp geometry layers — immutable snapshots, published atomically
+// ---------------------------------------------------------------------------
+
+const LAYER_CHUNK = 200;
+
+// Fetches one geometry layer end-to-end, stages it under a content hash and
+// only then flips the deepup_layers pointer — a failed run leaves the
+// previously published snapshot fully intact.
+export async function syncLayer(
+  projectId: string,
+  layer: Layer,
+): Promise<{ count: number; missing: number } | Err> {
+  if (
+    typeof layer !== 'string' ||
+    !Object.hasOwn(layers, layer) ||
+    typeof projectId !== 'string'
+  ) {
+    return ERR_GENERIC;
+  }
+  const ctx = await linkedProject(projectId);
+  if ('error' in ctx) return ctx;
+  const { supabase, deepupId } = ctx;
+
+  const rows: ReturnType<typeof mapLayerFeature>[] = [];
+  try {
+    for await (const features of iterateWfs(layer, {
+      projectId: deepupId,
+      pageSize: 1000,
+    })) {
+      for (const f of features) {
+        rows.push(mapLayerFeature(layer, f));
+        if (rows.length > MAX_SYNC) {
+          throw new DeepUpError(`Warstwa przekracza limit ${MAX_SYNC} obiektów.`);
+        }
+      }
+    }
+  } catch (e) {
+    if (e instanceof DeepUpError) return { error: e.message };
+    return { error: 'Synchronizacja geometrii DeepUp nie powiodła się.' };
+  }
+
+  // Deterministic fid order makes identical content hash identically.
+  rows.sort((a, b) => (a.fid < b.fid ? -1 : a.fid > b.fid ? 1 : 0));
+  const snapshot = createHash('sha256')
+    .update(JSON.stringify(rows))
+    .digest('hex');
+
+  const { data: existing, error: lErr } = await supabase
+    .from('deepup_layers')
+    .select('snapshot, feature_count, missing_geom')
+    .eq('project_id', projectId)
+    .eq('layer', layer)
+    .maybeSingle();
+  if (lErr) {
+    if (lErr.code === '42P01' || lErr.code === 'PGRST205') {
+      return {
+        error: 'Synchronizacja geometrii wymaga migracji 0010 w Supabase.',
+      };
+    }
+    return { error: 'Nie udało się odczytać stanu warstwy.' };
+  }
+  // Identical content already published — reuse without any writes.
+  if (existing?.snapshot === snapshot) {
+    return {
+      count: existing.feature_count as number,
+      missing: existing.missing_geom as number,
+    };
+  }
+
+  const dbRows = rows.map((r) => ({
+    project_id: projectId,
+    layer,
+    snapshot,
+    fid: r.fid,
+    geom: r.geom,
+    attrs: r.attrs,
+  }));
+  for (let i = 0; i < dbRows.length; i += LAYER_CHUNK) {
+    const { error } = await supabase
+      .from('deepup_features')
+      .upsert(dbRows.slice(i, i + LAYER_CHUNK), {
+        onConflict: 'project_id,layer,snapshot,fid',
+        ignoreDuplicates: true,
+      });
+    if (error) {
+      return { error: 'Nie udało się zapisać obiektów warstwy.' };
+    }
+  }
+
+  // The staged snapshot must contain exactly the rows we meant to publish —
+  // never flip the pointer onto partial content.
+  const { count: staged, error: cErr } = await supabase
+    .from('deepup_features')
+    .select('fid', { count: 'exact', head: true })
+    .eq('project_id', projectId)
+    .eq('layer', layer)
+    .eq('snapshot', snapshot);
+  if (cErr || staged !== rows.length) {
+    return { error: 'Zapis warstwy jest niekompletny — spróbuj ponownie.' };
+  }
+
+  const missing = rows.filter((r) => r.geom == null).length;
+  const { error: pErr } = await supabase.from('deepup_layers').upsert(
+    {
+      project_id: projectId,
+      layer,
+      snapshot,
+      feature_count: rows.length,
+      missing_geom: missing,
+      synced_at: new Date().toISOString(),
+    },
+    { onConflict: 'project_id,layer' },
+  );
+  if (pErr) {
+    return { error: 'Nie udało się opublikować warstwy.' };
+  }
+  return { count: rows.length, missing };
 }
 
 // ---------------------------------------------------------------------------

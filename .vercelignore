@@ -10,3 +10,4 @@ hosting/
 *.gpkg
 *.gpkg-*
 *.geojson
+export/

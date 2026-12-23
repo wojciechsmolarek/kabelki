@@ -39,20 +39,44 @@ npm run match      # porównanie danych projektu offline — patrz docs/matching
 ## Analiza AI (OpenRouter)
 
 - Administrator organizacji Instatel wybiera **jeden model wizyjny dla całej
-  organizacji** w panelu „Analiza AI" na pasku narzędzi (pole „Model AI" w
-  trybie demo to wyłącznie podgląd katalogu — nic nie jest zapisywane ani
+  organizacji** w panelu „Projekty" → „Model AI" organizacji (pole „Model AI"
+  w trybie demo to wyłącznie podgląd katalogu — nic nie jest zapisywane ani
   wysyłane).
-- Analiza uruchamiana jest wyłącznie ręcznie przyciskiem „Sprawdź zdjęcie"
-  dla pojedynczego zdjęcia — bez wywołań automatycznych i bez przetwarzania
-  wsadowego. Zdjęcie trafia jako pomniejszona kopia do OpenRouter i wybranego
-  modelu zewnętrznego (serwery mogą być poza UE); modele płatne obciążają
-  konto organizacji — wymaga to uprzedniej akceptacji administratora.
-- Sugestia AI jest zapisywana w `photo_suggestions` i wyświetlana obok —
-  nigdy nie zastępuje — ręcznej decyzji inspektora.
+- Analiza jest wyłącznie ręczna: „Sprawdź zdjęcie" dla pojedynczego zdjęcia
+  albo „Analizuj rejon" dla partii po 4 zdjęcia — żadne wywołanie (w tym
+  płatne) nie dzieje się przy samym wczytaniu strony. Zdjęcie trafia jako
+  pomniejszona kopia do OpenRouter i wybranego modelu zewnętrznego (serwery
+  mogą być poza UE); modele płatne obciążają konto organizacji — wymaga to
+  uprzedniej akceptacji administratora.
+- Wyniki są **wersjonowane i strukturalne** (migracja `0009_analysis.sql`):
+  każda sugestia zapisuje wersję analizy, obserwacje JSON, skrót SHA-256
+  przeanalizowanych bajtów oraz znacznik modyfikacji źródła. Zwykła analiza
+  rejonu **pomija zdjęcia już przeanalizowane** — ponowne uruchomienie bez
+  zmian bajtów nic nie kosztuje; dopiero zmieniona zawartość pliku jest
+  analizowana ponownie. „Przeanalizuj wszystkie ponownie" to jawna,
+  wymuszona reanaliza.
+- Wyniki sprzed wersjonowania (starsze wersje lub brak skrótu) pozostają
+  widoczne jako tekst, ale są oznaczone jako nieaktualne — nigdy zielone —
+  i **nie są automatycznie odnawiane** (brak samoczynnych opłat); odświeża
+  je wyłącznie jawna reanaliza.
+- Znacznik modyfikacji zdjęcia jest pomocniczy: gdy jest nieznany lub
+  zmieniony, system porównuje skrót bajtów zamiast ufać samej dacie — unika
+  to zarówno zbędnych opłat, jak i pominięcia podmienionego pliku. Odwrotnie:
+  **niezmieniony, znany znacznik czasu oznacza pominięcie bez porównywania
+  bajtów** — jeśli źródło podmieniłoby plik z zachowaniem daty, analiza
+  partii tego nie wykryje (wykrywa ją dopiero jawna reanaliza).
+- Przycisk „Sprawdź zdjęcie" / „Przeanalizuj zdjęcie ponownie" **zawsze**
+  wywołuje model dla bieżącego zdjęcia — bez pamięci podręcznej — i przy
+  modelu płatnym zawsze generuje koszt.
+- Deterministyczne reguły (progi przykrycia 45/60/80 cm, marker, zgodność
+  kodu pakietu i serii mikrorurki z planem) mogą wyłącznie **obniżyć**
+  werdykt „bez uwag" do „wymaga uwagi" — nigdy odwrotnie — i nie zmieniają
+  ręcznej decyzji inspektora. Poprzednie wersje sugestii zapisuje
+  `photo_suggestion_history` przy każdej zmianie treści analizy.
 - Wymaga sekretu serwerowego `OPENROUTER_API_KEY` (zob. `.env.example`,
-  nigdy `NEXT_PUBLIC_`) oraz migracji `0002_vision.sql`. Bez klucza analiza
-  jest niedostępna; zdjęcia plików lokalnych i konta grup nie mają dostępu
-  do analizy.
+  nigdy `NEXT_PUBLIC_`) oraz migracji `0002_vision.sql` i
+  `0009_analysis.sql`. Bez klucza analiza jest niedostępna; zdjęcia plików
+  lokalnych i konta grup nie mają dostępu do analizy.
 - Konto OpenRouter i wybór modelu wymagają akceptacji polityki prywatności
   dostawcy przez właściciela organizacji.
 
@@ -67,6 +91,28 @@ Zdjęcia pochodzą z DeepUp: synchronizacja zapisuje metadane
 na żądanie przez API i nigdzie nie archiwizowane. Plan budowy pochodzi
 z QFieldCloud — synchronizacja importuje warstwę Adressen z geopakietu
 projektu do `plan_addresses` i dopina `photos.expected_color`.
+
+## Geometria DeepUp (warstwy)
+
+- „Synchronizuj geometrię" w panelu „Projekty" importuje 11 warstw WFS
+  (trasy, wykopy, głębokość, nawierzchnie, technologie, markery, rury,
+  połączenia, punkty adresowe, węzły) — każdą osobnym wywołaniem,
+  sekwencyjnie. Zalecana kolejność przy pierwszym uruchomieniu: najpierw
+  synchronizacja zdjęć, potem geometrii. Żadne wywołanie AI nie jest
+  związane z tym importem.
+- Import jest nieufny: stronicowanie WFS wymaga stabilnej liczby obiektów,
+  unikalnych `fid` i zgodności projektu — duplikat, brak strony albo obcy
+  obiekt przerywają synchronizację zamiast zapisać niekompletne dane.
+- Każda warstwa jest zapisywana jako **niezmienna migawka** nazwana skrótem
+  SHA-256 treści; wskaźnik `deepup_layers` przełącza się dopiero po
+  zweryfikowaniu kompletności zapisu, więc nieudana synchronizacja zostawia
+  poprzednią wersję nietkniętą. Koszt: stare migawki nie są usuwane
+  automatycznie (retencja do ręcznego czyszczenia w przyszłości).
+- Pokrycie jest ograniczone do atrybutów z listy dozwolonej
+  (`lib/deepup-layers.ts`); wysokość (Z) geometrii XYZ jest ignorowana,
+  obiekty bez geometrii są zachowane i liczone osobno — brak geometrii
+  nie oznacza braku obiektu w terenie. Import nie udowadnia kompletności
+  dokumentacji budowy.
 
 ## Ograniczenia
 

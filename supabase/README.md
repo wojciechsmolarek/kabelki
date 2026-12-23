@@ -20,9 +20,14 @@ produkcji. Zakładamy ręczną aplikację na projekt testowy/staging w Supabase.
 ## Pierwsza instalacja (Supabase Free, Frankfurt)
 
 1. Utwórz nowy projekt testowy: plan **Free**, region **Frankfurt (eu-central-1)**.
-2. W SQL Editorze uruchom **jednorazowo, w tej kolejności**:
-   `supabase/migrations/0001_foundation.sql`, potem
-   `supabase/migrations/0002_vision.sql` (oba ręcznie, nigdy na produkcji).
+2. W SQL Editorze uruchom **jednorazowo, w tej kolejności** (wszystkie
+   ręcznie, nigdy na produkcji): `supabase/migrations/0001_foundation.sql`,
+   `0002_vision.sql`, `0003_deepup.sql`, `0004_returning_policies.sql`,
+   `0005_photo_update_policy.sql`, `0006_reviewer_profiles.sql`,
+   `0007_plan.sql`, `0008_suggestion_verdict.sql`, `0009_analysis.sql` i
+   `0010_deepup_layers.sql`. Bez `0009_analysis.sql` analiza AI odmawia
+   działania; bez `0010_deepup_layers.sql` niedostępna jest synchronizacja
+   geometrii warstw DeepUp.
 3. Wyłącz rejestrację: Authentication → Sign In / Providers →
    „Allow new users to sign up" = off.
 4. Utwórz pierwszego użytkownika: Authentication → Users → Add user

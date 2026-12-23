@@ -1,5 +1,7 @@
 import proj4 from "proj4";
 
+import type { PlanEntry } from "./inspection";
+
 type Point = readonly [number, number];
 type Address = { id: string; address: string; point: Point | null };
 export type PlannedAddress = Address & { color: string | null; bundle: string | null };
@@ -118,4 +120,13 @@ export function compareAddresses(plan: PlannedAddress[], built: BuiltAddress[], 
     rows,
     unlinkedExecutionIds: built.filter((item) => !linked.has(item.id)).map((item) => item.id),
   };
+}
+
+// QField plan lookup for one photo address: unique street match or nothing.
+// Ambiguous or missing matches must not lend their colors to the AI context.
+export function photoPlan(plan: PlanEntry[], address: string) {
+  const target = key(streetOf(address));
+  if (!target) return;
+  const matches = plan.filter(p => key(streetOf(p.address)) === target);
+  return matches.length === 1 ? matches[0] : undefined;
 }

@@ -8,7 +8,7 @@ import {
   type Photo,
 } from '@/lib/inspection';
 import { key as addressKey, streetOf } from '@/lib/matching';
-import { aiVerdictMeta, statusMeta, statusOf } from './queue';
+import { aiOutdatedMeta, aiVerdictMeta, statusMeta, statusOf } from './queue';
 
 function nrOf(area: Area, photo: Photo): number {
   const i = area.photos.indexOf(photo);
@@ -47,8 +47,8 @@ function Row({ area, photo }: { area: Area; photo: Photo }) {
           {statusLabels[status]}
         </span>
       </td>
-      <td className={`py-2 pr-3 text-sm font-medium ${photo.aiVerdict ? aiVerdictMeta[photo.aiVerdict].className : 'text-ink-soft'}`}>
-        {photo.aiVerdict ? aiVerdictMeta[photo.aiVerdict].label : '—'}
+      <td className={`py-2 pr-3 text-sm font-medium ${photo.aiVerdict ? (photo.aiOutdated ? aiOutdatedMeta.className : aiVerdictMeta[photo.aiVerdict].className) : 'text-ink-soft'}`}>
+        {photo.aiVerdict ? (photo.aiOutdated ? aiOutdatedMeta.label : aiVerdictMeta[photo.aiVerdict].label) : '—'}
       </td>
       <td className="py-2 pr-3 text-sm text-ink-soft [overflow-wrap:anywhere]">
         {photo.review?.reviewer || photo.review?.reviewedAt
@@ -264,6 +264,20 @@ export function Report({
             </ul>
           </section>
         )}
+
+        <section className="mt-6">
+          <h2 className="font-display text-sm font-semibold uppercase tracking-wide">
+            Kontrola trasy · do weryfikacji ręcznej
+          </h2>
+          <p className="mt-2 text-sm leading-6 text-ink-soft">
+            Przykrycie: minimum 45 cm, wzdłuż drogi 60 cm, w poprzek 80 cm.
+            Zdjęcie co 50 m. Zagęszczenie: co 100 m. Oba wymogi niezależnie od
+            nawierzchni. Taśma ostrzegawcza: 2–3 zdjęcia na 100 m. Sprawdź
+            markery przy każdej ingerencji oraz na początku i końcu pakietu.
+            Brak kilometrażu i statusu klientów w imporcie — ocena zdjęć nie
+            potwierdza kompletności trasy ani przyłączy.
+          </p>
+        </section>
 
         <section className="mt-6">
           <h2 className="font-display text-sm font-semibold uppercase tracking-wide">

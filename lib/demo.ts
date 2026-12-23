@@ -26,6 +26,7 @@ export const demoAreas: Area[] = [
         src: '/demo/depth.svg',
         depthCm: 36,
         crossing: false,
+        alongRoad: false,
       },
       {
         id: 'demo-rb-03',
@@ -61,6 +62,7 @@ export const demoAreas: Area[] = [
         src: '/demo/depth.svg',
         depthCm: 44,
         crossing: false,
+        alongRoad: false,
       },
     ],
   },
@@ -78,6 +80,7 @@ export const demoAreas: Area[] = [
         src: '/demo/depth.svg',
         depthCm: 74,
         crossing: false,
+        alongRoad: true,
         review: { status: 'ok', note: 'Przykrycie potwierdzone na zdjęciu.' },
       },
       {

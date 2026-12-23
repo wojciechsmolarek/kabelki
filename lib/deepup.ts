@@ -114,6 +114,9 @@ export async function fetchWfsPage(
   });
   if (options.startIndex) params.set('startIndex', String(options.startIndex));
   if (options.projectId) params.set('projectIds', options.projectId);
+  // project_boundary discovery has no fid column; every other layer does,
+  // and unsorted pages are known to repeat rows across page boundaries.
+  if (typeName !== 'project_boundary') params.set('sortBy', 'fid');
 
   const token = await accessToken();
   let res: Response;
@@ -149,28 +152,65 @@ export async function fetchWfsPage(
   };
 }
 
-// Pages through a whole layer until a short page or numberMatched is reached.
+// Pages through a whole layer, failing closed on every inconsistency:
+// unstable or missing numberMatched, short/empty pages before the declared
+// count, overruns, foreign project rows and duplicate or missing fids. A
+// silently truncated or duplicated import is worse than no import at all.
 export async function* iterateWfs(
   typeName: string,
   options: { projectId?: string; pageSize?: number } = {},
 ): AsyncGenerator<WfsFeature[]> {
   const pageSize = options.pageSize ?? 2000;
   let startIndex = 0;
+  let matched: number | null = null;
+  const seen = new Set<string>();
   for (;;) {
     const page = await fetchWfsPage(typeName, {
       projectId: options.projectId,
       count: pageSize,
       startIndex,
     });
-    if (page.features.length === 0) return;
-    yield page.features;
-    startIndex += page.numberReturned;
     if (
-      page.numberReturned < pageSize ||
-      (page.numberMatched != null && startIndex >= page.numberMatched)
+      page.numberMatched == null ||
+      !Number.isInteger(page.numberMatched) ||
+      page.numberMatched < 0
     ) {
+      throw new DeepUpError('DeepUp zwrócił nieprawidłową liczbę obiektów warstwy.');
+    }
+    if (matched == null) matched = page.numberMatched;
+    else if (page.numberMatched !== matched) {
+      throw new DeepUpError('Liczba obiektów DeepUp zmieniła się w trakcie pobierania. Spróbuj ponownie.');
+    }
+    if (page.numberReturned !== page.features.length) {
+      throw new DeepUpError('DeepUp zwrócił niezgodną liczbę obiektów na stronie.');
+    }
+    if (startIndex + page.features.length > matched) {
+      throw new DeepUpError('DeepUp zwrócił więcej obiektów niż deklarowano.');
+    }
+    if (page.features.length === 0) {
+      if (startIndex < matched) {
+        throw new DeepUpError('Pobieranie DeepUp zakończyło się przedwcześnie.');
+      }
       return;
     }
+    for (const f of page.features) {
+      if (options.projectId && f.properties.project_id !== options.projectId) {
+        throw new DeepUpError('DeepUp zwrócił obiekt obcego projektu.');
+      }
+      const fid = f.properties.fid;
+      if (typeof fid !== 'string' || !fid) {
+        throw new DeepUpError('Obiekt DeepUp nie ma identyfikatora fid.');
+      }
+      if (seen.has(fid)) {
+        throw new DeepUpError('DeepUp zwrócił zduplikowane obiekty — import przerwany.');
+      }
+      seen.add(fid);
+    }
+    yield page.features;
+    startIndex += page.features.length;
+    if (startIndex >= matched) return;
+    // Short page before the declared count: keep paging until exactly
+    // numberMatched rows — never stop early on the page size alone.
   }
 }
 

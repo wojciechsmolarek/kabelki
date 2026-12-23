@@ -14,6 +14,7 @@ import {
   mapPhotoFeature,
   parseStructuredAddress,
 } from '../lib/deepup-sync';
+import { mapLayerFeature } from '../lib/deepup-layers';
 
 const envBackup = { ...process.env };
 
@@ -120,30 +121,215 @@ describe('listProjects', () => {
 });
 
 describe('iterateWfs', () => {
-  it('stronicuje po numberReturned', async () => {
-    const pages = [
-      { numberReturned: 2, numberMatched: 3, features: [{ id: 'a', properties: {} }, { id: 'b', properties: {} }] },
-      { numberReturned: 1, numberMatched: 3, features: [{ id: 'c', properties: {} }] },
-    ];
+  const feat = (fid: string, projectId = 'p1') => ({
+    id: `layer.${fid}`,
+    geometry: null,
+    properties: { fid, project_id: projectId },
+  });
+  const respond = (pages: unknown[]) => {
     let i = 0;
-    const f = fakeFetch((url) =>
+    return fakeFetch((url) =>
       url.includes('/token')
         ? tokenResponse()
         : new Response(JSON.stringify(pages[i++]), { status: 200 }),
     );
+  };
+  const collect = async (
+    pages: unknown[],
+    options: { projectId?: string; pageSize?: number } = { projectId: 'p1', pageSize: 2 },
+  ) => {
+    const f = respond(pages);
     try {
       const seen: string[] = [];
-      for await (const page of iterateWfs('photo_v1', { projectId: 'p1', pageSize: 2 })) {
-        seen.push(...page.map((f) => f.id));
+      for await (const page of iterateWfs('photo_v1', options)) {
+        seen.push(...page.map((x) => x.properties.fid as string));
       }
-      assert.deepEqual(seen, ['a', 'b', 'c']);
-      const wfs = f.calls.filter((c) => c.url.includes('layer/v1'));
-      assert.equal(wfs.length, 2);
-      assert.ok(wfs[0].url.includes('projectIds=p1'));
-      assert.ok(wfs[1].url.includes('startIndex=2'));
+      return { seen, calls: f.calls };
     } finally {
       f.restore();
     }
+  };
+
+  it('stronicuje po numberReturned z sortBy=fid', async () => {
+    const { seen, calls } = await collect([
+      { numberReturned: 2, numberMatched: 3, features: [feat('a'), feat('b')] },
+      { numberReturned: 1, numberMatched: 3, features: [feat('c')] },
+    ]);
+    assert.deepEqual(seen, ['a', 'b', 'c']);
+    const wfs = calls.filter((c) => c.url.includes('layer/v1'));
+    assert.equal(wfs.length, 2);
+    assert.ok(wfs[0].url.includes('projectIds=p1'));
+    assert.ok(wfs[0].url.includes('sortBy=fid'));
+    assert.ok(wfs[1].url.includes('startIndex=2'));
+  });
+
+  it('krótkie strony nie przerywają przed numberMatched', async () => {
+    const { seen, calls } = await collect([
+      { numberReturned: 1, numberMatched: 3, features: [feat('a')] },
+      { numberReturned: 1, numberMatched: 3, features: [feat('b')] },
+      { numberReturned: 1, numberMatched: 3, features: [feat('c')] },
+    ]);
+    assert.deepEqual(seen, ['a', 'b', 'c']);
+    assert.equal(calls.filter((c) => c.url.includes('layer/v1')).length, 3);
+  });
+
+  it('odrzuca duplikat fid między stronami', async () => {
+    await assert.rejects(
+      collect([
+        { numberReturned: 2, numberMatched: 3, features: [feat('a'), feat('b')] },
+        { numberReturned: 1, numberMatched: 3, features: [feat('a')] },
+      ]),
+      /zduplikowane/,
+    );
+  });
+
+  it('odrzuca obiekt obcego projektu', async () => {
+    await assert.rejects(
+      collect([
+        { numberReturned: 1, numberMatched: 2, features: [feat('a', 'inne')] },
+      ]),
+      /obcego projektu/,
+    );
+  });
+
+  it('odrzuca zmieniony numberMatched', async () => {
+    await assert.rejects(
+      collect([
+        { numberReturned: 2, numberMatched: 3, features: [feat('a'), feat('b')] },
+        { numberReturned: 1, numberMatched: 4, features: [feat('c')] },
+      ]),
+      /zmieniła się/,
+    );
+  });
+
+  it('odrzuca przedwcześnie pustą stronę', async () => {
+    await assert.rejects(
+      collect([
+        { numberReturned: 1, numberMatched: 3, features: [feat('a')] },
+        { numberReturned: 0, numberMatched: 3, features: [] },
+      ]),
+      /przedwcześnie/,
+    );
+  });
+
+  it('odrzuca brak lub niecałkowity numberMatched i overrun', async () => {
+    await assert.rejects(
+      collect([{ numberReturned: 1, features: [feat('a')] }]),
+      /nieprawidłową liczbę/,
+    );
+    await assert.rejects(
+      collect([
+        { numberReturned: 2, numberMatched: 1, features: [feat('a'), feat('b')] },
+      ]),
+      /więcej obiektów/,
+    );
+  });
+
+  it('project_boundary discovery nie używa sortBy', async () => {
+    const body = {
+      type: 'FeatureCollection',
+      features: [
+        { id: 'project_boundary.x', properties: { project_id: 'x', project_name: 'X' } },
+      ],
+    };
+    const f = fakeFetch((url) =>
+      url.includes('/token')
+        ? tokenResponse()
+        : new Response(JSON.stringify(body), { status: 200 }),
+    );
+    try {
+      await listProjects();
+      const wfs = f.calls.find((c) => c.url.includes('layer/v1'));
+      assert.ok(!wfs!.url.includes('sortBy'));
+    } finally {
+      f.restore();
+    }
+  });
+});
+
+describe('mapLayerFeature', () => {
+  const base = {
+    id: 'layer.1',
+    geometry: null,
+    properties: { fid: 'f1', project_id: 'p1' },
+  };
+
+  it('mapuje punkt z atrybutami z listy dozwolonej', () => {
+    const f = {
+      ...base,
+      geometry: { type: 'Point', coordinates: [11.37, 51.34, 5] },
+      properties: {
+        fid: 'f1',
+        project_id: 'p1',
+        type: 'mufa',
+        data_hash: 'abc',
+        secret_notes: 'nope',
+        comments: 'nope',
+      },
+    };
+    const m = mapLayerFeature('marker', f);
+    assert.equal(m.fid, 'f1');
+    assert.equal(m.geom, 'SRID=4326;POINT(11.37 51.34)');
+    assert.deepEqual(m.attrs, { type: 'mufa', data_hash: 'abc' });
+  });
+
+  it('mapuje linię XYZ ignorując wysokość', () => {
+    const f = {
+      ...base,
+      geometry: {
+        type: 'LineString',
+        coordinates: [
+          [11.37, 51.34, 150],
+          [11.38, 51.35, 151],
+        ],
+      },
+    };
+    const m = mapLayerFeature('trass', f);
+    assert.equal(m.geom, 'SRID=4326;LINESTRING(11.37 51.34,11.38 51.35)');
+  });
+
+  it('zachowuje null geometrii', () => {
+    const m = mapLayerFeature('network_node', base);
+    assert.equal(m.geom, null);
+  });
+
+  it('odrzuca zły typ i współrzędne poza zakresem', () => {
+    assert.throws(
+      () =>
+        mapLayerFeature('marker', {
+          ...base,
+          geometry: { type: 'LineString', coordinates: [[11, 51], [12, 52]] },
+        }),
+      /punktowej/,
+    );
+    assert.throws(
+      () =>
+        mapLayerFeature('trass', {
+          ...base,
+          geometry: { type: 'LineString', coordinates: [[11, 51]] },
+        }),
+      /2 punktami/,
+    );
+    assert.throws(
+      () =>
+        mapLayerFeature('marker', {
+          ...base,
+          geometry: { type: 'Point', coordinates: [200, 51] },
+        }),
+      /zakresem/,
+    );
+    assert.throws(
+      () =>
+        mapLayerFeature('trass', {
+          ...base,
+          geometry: { type: 'LineString', coordinates: [[11, 91], [12, 52]] },
+        }),
+      /zakresem/,
+    );
+    assert.throws(
+      () => mapLayerFeature('marker', { ...base, properties: {} }),
+      /fid/,
+    );
   });
 });
 

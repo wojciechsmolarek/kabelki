@@ -10,11 +10,13 @@ import {
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VisionModel } from '@/lib/openrouter';
+import { layers, type Layer } from '@/lib/deepup-layers';
 import {
   discoverProjects,
   linkProject,
   linkQfield,
   listQfieldProjects,
+  syncLayer,
   syncPhotos,
   syncPlan,
   type Discovery,
@@ -230,6 +232,12 @@ function Body({ organizationId }: { organizationId?: string }) {
   const [qfieldPick, setQfieldPick] = useState<Record<string, string>>({});
   const [loadingQf, setLoadingQf] = useState(false);
   const [planSyncing, setPlanSyncing] = useState<string | null>(null);
+  const [geoSyncing, setGeoSyncing] = useState<string | null>(null);
+  const [geoProgress, setGeoProgress] = useState<{
+    projectId: string;
+    done: number;
+    total: number;
+  } | null>(null);
 
   const discover = useCallback(async () => {
     setDiscovering(true);
@@ -295,6 +303,37 @@ function Body({ organizationId }: { organizationId?: string }) {
       }
     },
     [router],
+  );
+
+  // Geometry layers run strictly sequentially — one server action per layer
+  // keeps every request inside serverless time limits.
+  const syncGeometry = useCallback(
+    async (projectId: string) => {
+      setGeoSyncing(projectId);
+      setError(null);
+      setResult(null);
+      const layerKeys = Object.keys(layers) as Layer[];
+      setGeoProgress({ projectId, done: 0, total: layerKeys.length });
+      try {
+        for (let i = 0; i < layerKeys.length; i++) {
+          const layer = layerKeys[i];
+          const r = await syncLayer(projectId, layer);
+          if (isErr(r)) {
+            setError(`Warstwa „${layers[layer]}”: ${r.error}`);
+            return;
+          }
+          setGeoProgress({ projectId, done: i + 1, total: layerKeys.length });
+        }
+        await discover();
+        setResult('Geometria zsynchronizowana.');
+      } catch {
+        setError('Synchronizacja geometrii nie powiodła się.');
+      } finally {
+        setGeoSyncing(null);
+        setGeoProgress(null);
+      }
+    },
+    [discover],
   );
 
   const loadQfields = useCallback(async () => {
@@ -381,7 +420,7 @@ function Body({ organizationId }: { organizationId?: string }) {
       <button
         type="button"
         onClick={discover}
-        disabled={discovering || syncing !== null || linking !== null}
+        disabled={discovering || syncing !== null || linking !== null || geoSyncing !== null}
         className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-md bg-cobalt text-sm font-medium text-white transition-colors hover:bg-cobalt-ink disabled:opacity-50"
       >
         {discovering ? (
@@ -439,7 +478,7 @@ function Body({ organizationId }: { organizationId?: string }) {
                   <button
                     type="button"
                     onClick={() => sync(p.linkedProjectId!)}
-                    disabled={syncing !== null || linking !== null || planSyncing !== null}
+                    disabled={syncing !== null || linking !== null || planSyncing !== null || geoSyncing !== null}
                     className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-md border border-cobalt text-sm font-medium text-cobalt transition-colors hover:bg-cobalt-wash disabled:opacity-50"
                   >
                     {syncing === p.linkedProjectId ? (
@@ -455,11 +494,52 @@ function Body({ organizationId }: { organizationId?: string }) {
                       : 'Synchronizuj zdjęcia'}
                   </button>
 
+                  <button
+                    type="button"
+                    onClick={() => syncGeometry(p.linkedProjectId!)}
+                    disabled={syncing !== null || linking !== null || planSyncing !== null || geoSyncing !== null}
+                    className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-md border border-hairline text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
+                  >
+                    {geoSyncing === p.linkedProjectId && (
+                      <LoaderCircle
+                        className="size-4 animate-spin"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {geoSyncing === p.linkedProjectId
+                      ? 'Synchronizacja geometrii…'
+                      : 'Synchronizuj geometrię'}
+                  </button>
+                  {geoProgress?.projectId === p.linkedProjectId && (
+                    <p
+                      role="status"
+                      className="mt-1 text-center text-[11px] text-ink-soft"
+                    >
+                      Warstwy {geoProgress.done} / {geoProgress.total}
+                    </p>
+                  )}
+                  {(p.layerStats?.length ?? 0) > 0 && (
+                    <details className="mt-2">
+                      <summary className="cursor-pointer text-[11px] text-ink-soft">
+                        Warstwy DeepUp · {p.layerStats!.length}/11
+                      </summary>
+                      <ul className="mt-1 grid gap-0.5 text-[11px] leading-4 text-ink-soft">
+                        {p.layerStats!.map((s) => (
+                          <li key={s.layer}>
+                            {layers[s.layer as Layer] ?? s.layer}: {s.count}
+                            {s.missing > 0 && ` · bez geometrii: ${s.missing}`}
+                            {` · ${new Date(s.syncedAt).toLocaleString('pl-PL')}`}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  )}
+
                   {p.qfieldId ? (
                     <button
                       type="button"
                       onClick={() => runPlanSync(p.linkedProjectId!)}
-                      disabled={syncing !== null || linking !== null || planSyncing !== null}
+                      disabled={syncing !== null || linking !== null || planSyncing !== null || geoSyncing !== null}
                       className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-md border border-hairline text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
                     >
                       {planSyncing === p.linkedProjectId && (
@@ -494,7 +574,7 @@ function Body({ organizationId }: { organizationId?: string }) {
                       <button
                         type="button"
                         onClick={() => bindQfield(p.linkedProjectId!)}
-                        disabled={!qfieldPick[p.linkedProjectId] || planSyncing !== null}
+                        disabled={!qfieldPick[p.linkedProjectId] || planSyncing !== null || geoSyncing !== null}
                         className="flex h-10 w-full items-center justify-center gap-2 rounded-md border border-hairline text-sm font-medium text-ink transition-colors hover:bg-surface disabled:opacity-50"
                       >
                         {planSyncing === p.linkedProjectId && (
