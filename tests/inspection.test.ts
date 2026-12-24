@@ -22,17 +22,17 @@ test("comparison ignores letter case but not the second subduct series", () => {
 test("depth warning depends on the project and crossing type; it never proves cover", () => {
   const check = (depthCm: number, crossing?: boolean, alongRoad?: boolean) =>
     checksFor({ ...photo, depthCm, crossing, alongRoad }, rosslebenDepth)[0];
-  assert.equal(check(44, false, false).level, "warning");
-  assert.equal(check(45, false, false).level, "info");
+  assert.equal(check(39.9, false, false).level, "warning");
+  assert.equal(check(40, false, false).level, "info");
   assert.equal(check(59, false, true).level, "warning");
   assert.equal(check(60, false, true).level, "info");
   assert.equal(check(79, true).level, "warning");
   assert.equal(check(80, true).level, "info");
   assert.match(check(100, true).detail, /nie potwierdza/);
   // Non-crossing without along-road evidence has no applicable threshold.
-  assert.equal(check(44, false).level, "unknown");
+  assert.equal(check(40, false).level, "unknown");
   assert.equal(check(90, false).level, "unknown");
-  assert.equal(check(45).level, "unknown");
+  assert.equal(check(40).level, "unknown");
   assert.equal(check(0, false, false).level, "unknown");
   assert.equal(checksFor({ ...photo, depthCm: 35, crossing: false, alongRoad: false })[0].level, "unknown");
 });

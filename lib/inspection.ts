@@ -61,7 +61,7 @@ export type DepthRules = {
 };
 
 export const rosslebenDepth: DepthRules = {
-  lineCm: 45,
+  lineCm: 40,
   alongRoadCm: 60,
   crossingCm: 80,
 };

@@ -118,9 +118,9 @@ const depthObs = (cm: number, route: Observations['route']): Observations => ({
   route,
 });
 
-test('observationWarnings: depth thresholds 45/60/80', () => {
-  assert.ok(observationWarnings(depthObs(44, 'standard')).some((w) => w.includes('45')));
-  assert.equal(observationWarnings(depthObs(45, 'standard')).length, 0);
+test('observationWarnings: depth thresholds 40/60/80', () => {
+  assert.ok(observationWarnings(depthObs(39.9, 'standard')).some((w) => w.includes('40')));
+  assert.equal(observationWarnings(depthObs(40, 'standard')).length, 0);
   assert.ok(observationWarnings(depthObs(59, 'along')).some((w) => w.includes('60')));
   assert.equal(observationWarnings(depthObs(60, 'along')).length, 0);
   assert.ok(observationWarnings(depthObs(79, 'across')).some((w) => w.includes('80')));
@@ -164,6 +164,11 @@ test('observationWarnings: marker, subduct, bundle, damage, unknown', () => {
   const mixed = { ...pkg, bundle_codes: ['OR/RT', 'OR/WS'] };
   assert.ok(observationWarnings(mixed, null, 'OR/WS').includes('Sprawdź oznaczenie pakietu.'));
   assert.equal(observationWarnings({ ...pkg, bundle_codes: ['OR/WS', 'or/ws'] }, null, 'OR/WS').length, 0);
+  const red = { ...pkg, bundle_codes: ['OR/ RT'] };
+  assert.deepEqual(observationWarnings(red, null, 'SNRV MG/RT'), []);
+  assert.deepEqual(observationWarnings({ ...pkg, bundle_codes: ['mg/rt'] }, null, 'OR/RT'), []);
+  assert.ok(observationWarnings(pkg, null, 'MG/WS').length > 0);
+  assert.ok(observationWarnings(mixed, null, 'MG/RT').length > 0);
 
   // damage and unknown category
   assert.ok(observationWarnings({ ...BASE, category: 'evidence', damage: 'pęknięty płot' }).some((w) => w.startsWith('Szkoda:')));

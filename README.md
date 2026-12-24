@@ -68,7 +68,7 @@ npm run match      # porównanie danych projektu offline — patrz docs/matching
 - Przycisk „Sprawdź zdjęcie" / „Przeanalizuj zdjęcie ponownie" **zawsze**
   wywołuje model dla bieżącego zdjęcia — bez pamięci podręcznej — i przy
   modelu płatnym zawsze generuje koszt.
-- Deterministyczne reguły (progi przykrycia 45/60/80 cm, marker, zgodność
+- Deterministyczne reguły (progi przykrycia 40/60/80 cm (od wierzchu najwyższego pakietu do nawierzchni; kod MG/RT jest traktowany jak OR/RT), marker, zgodność
   kodu pakietu i serii mikrorurki z planem) mogą wyłącznie **obniżyć**
   werdykt „bez uwag" do „wymaga uwagi" — nigdy odwrotnie — i nie zmieniają
   ręcznej decyzji inspektora. Poprzednie wersje sugestii zapisuje

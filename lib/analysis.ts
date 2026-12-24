@@ -150,8 +150,12 @@ export function needsAnalysis(
   return force || !row || (!!row.source_hash && row.source_hash !== hash);
 }
 
-// Standalone OR/… bundle code inside the SNRV plan value.
-const BUNDLE_CODE = /(?:^|\s)(OR\/(?:OR|WS|SW|RT))(?=\s|$)/i;
+const BUNDLE_CODE = /(?:^|\s)(OR\s*\/\s*(?:OR|WS|SW|RT)|MG\s*\/\s*RT)(?=\s|$)/i;
+
+function bundleCode(code: string): string {
+  const normalized = code.trim().toUpperCase().replace(/\s*\/\s*/g, '/');
+  return normalized === 'MG/RT' ? 'OR/RT' : normalized;
+}
 
 // Deterministic rule warnings over current (non-stale) observations. These
 // never upgrade a verdict and never touch manual decisions.
@@ -197,14 +201,14 @@ export function observationWarnings(
   }
 
   if (o.category === 'package' || o.bundle_codes.length > 0) {
-    const expected = bundle ? BUNDLE_CODE.exec(bundle)?.[1] : undefined;
-    const observed = o.bundle_codes.map((c) => c.trim().toLowerCase());
+    const expected = bundleCode(bundle?.match(BUNDLE_CODE)?.[1] ?? '');
+    const observed = o.bundle_codes.map(bundleCode);
     // Every observed code must be exactly the expected one — a mixed trench
     // is a discrepancy even when the right bundle is among them.
     if (
       !expected ||
       observed.length === 0 ||
-      observed.some((code) => code !== expected.toLowerCase())
+      observed.some((code) => code !== expected)
     ) {
       warnings.push('Sprawdź oznaczenie pakietu.');
     }

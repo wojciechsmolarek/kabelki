@@ -2,6 +2,7 @@
 
 import { ArrowLeft, Printer } from 'lucide-react';
 import {
+  rosslebenDepth,
   statusLabels,
   summarize,
   type Area,
@@ -270,7 +271,7 @@ export function Report({
             Kontrola trasy · do weryfikacji ręcznej
           </h2>
           <p className="mt-2 text-sm leading-6 text-ink-soft">
-            Przykrycie: minimum 45 cm, wzdłuż drogi 60 cm, w poprzek 80 cm.
+            {`Przykrycie od wierzchu najwyższego pakietu do poziomu nawierzchni: standardowo minimum ${rosslebenDepth.lineCm} cm, wzdłuż drogi ${rosslebenDepth.alongRoadCm} cm, w poprzek ${rosslebenDepth.crossingCm} cm.`}
             Zdjęcie co 50 m. Zagęszczenie: co 100 m. Oba wymogi niezależnie od
             nawierzchni. Taśma ostrzegawcza: 2–3 zdjęcia na 100 m. Sprawdź
             markery przy każdej ingerencji oraz na początku i końcu pakietu.
