@@ -137,6 +137,16 @@ export async function fetchWfsPage(
   if (!record(json) || !Array.isArray(json.features)) {
     throw new DeepUpError('DeepUp zwrócił nieoczekiwaną odpowiedź WFS.');
   }
+  // numberReturned is contractually the feature count on every paged layer;
+  // accept a wrong or missing count before parsing and a truncated page
+  // would pass through iterateWfs silently.
+  if (
+    typeName !== 'project_boundary' &&
+    (!Number.isInteger(json.numberReturned) ||
+      json.numberReturned !== json.features.length)
+  ) {
+    throw new DeepUpError('Nieprawidłowe numberReturned.');
+  }
   const features = json.features.flatMap((f) => {
     const parsed = asFeature(f);
     return parsed ? [parsed] : [];

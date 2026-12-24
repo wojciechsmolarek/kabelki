@@ -17,6 +17,7 @@ export type Decision = {
 export type AiVerdict = 'ok' | 'warn' | 'unclear';
 
 import type { Observations } from './analysis';
+import type { Rules } from './rules';
 
 export type Photo = {
   id: string;
@@ -24,6 +25,7 @@ export type Photo = {
   category: string;
   capturedAt: string;
   src: string;
+  source?: string;
   expectedColor?: string;
   observedColor?: string;
   depthCm?: number;
@@ -49,8 +51,10 @@ export type Area = {
   photos: Photo[];
   canReview: boolean;
   organizationId?: string;
+  projectId?: string;
   isAdmin?: boolean;
   plan?: PlanEntry[];
+  rules?: Rules;
 };
 
 // Pilot rules apply to Roßleben only. A missing rule must not silently pass a check.

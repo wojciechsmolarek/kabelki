@@ -2,6 +2,7 @@
 /* eslint-disable @next/next/no-img-element -- blob: URLs and local SVG plates cannot go through next/image optimization */
 
 import { Circle, CircleAlert, CircleCheck, CircleHelp, FileImage, Search, Wrench } from 'lucide-react';
+import { useEffect, useRef } from 'react';
 import { statusLabels, type Photo, type Status } from '@/lib/inspection';
 
 export const statusMeta: Record<
@@ -89,6 +90,14 @@ export function Queue({
   synthetic: boolean;
   emptyText?: string;
 }) {
+  const listRef = useRef<HTMLUListElement>(null);
+  // Keep the selected row visible — block:'nearest' scrolls the queue's own
+  // overflow container only, never the page.
+  useEffect(() => {
+    listRef.current
+      ?.querySelector('[aria-current="true"]')
+      ?.scrollIntoView({ block: 'nearest' });
+  }, [selectedId]);
   return (
     <section
       aria-label="Kolejka zdjęć"
@@ -123,7 +132,7 @@ export function Queue({
         </select>
       </div>
 
-      <ul className="min-h-0 flex-1 overflow-y-auto">
+      <ul ref={listRef} className="min-h-0 flex-1 overflow-y-auto">
         {photos.length === 0 && (
           <li className="p-4 text-sm text-ink-soft">
             {emptyText ?? 'Brak zdjęć dla wybranych filtrów.'}

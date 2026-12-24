@@ -2,15 +2,17 @@
 /* eslint-disable @next/next/no-img-element -- blob: URLs and local SVG plates cannot go through next/image optimization */
 
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   ImagePlus,
+  Link2,
   LogOut,
   Printer,
+  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   checksFor,
@@ -23,13 +25,28 @@ import {
   type Photo,
 } from '@/lib/inspection';
 import { observationWarnings } from '@/lib/analysis';
+import {
+  EMPTY_PREFS,
+  NAV_STORAGE_KEY,
+  isLinkableId,
+  parsePrefs,
+  rememberPhoto,
+  resolveArea,
+  resolvePhotoId,
+  reviewedCount,
+  toggleFavorite,
+  updateRecent,
+  type NavigationPrefs,
+} from '@/lib/area-navigation';
 import { photoPlan } from '@/lib/matching';
-import { getAreaPhotos } from './area-actions';
+import { getAreaPhotos, getAreaProgress } from './area-actions';
 import { saveReview, signOut } from './actions';
 import { AdminPanel } from './admin-panel';
+import { AreaPicker } from './area-picker';
 import { DecisionPanel, type Draft } from './decision-panel';
 import { Logo } from './logo';
 import { Queue, statusMeta, statusOf, type QueueFilter } from './queue';
+import { Completeness } from './completeness';
 import { Report } from './report';
 import { VisionPanel } from './vision-panel';
 
@@ -61,12 +78,14 @@ function Stage({
   saving,
   onLoaded,
   onFailed,
+  copyLink,
 }: {
   photo: NumberedPhoto;
   badge: string | null;
   saving: boolean;
   onLoaded: (src: string) => void;
   onFailed: (src: string) => void;
+  copyLink?: { onCopy: () => void; state: 'idle' | 'ok' | 'fail' };
 }) {
   const [zoom, setZoom] = useState(1);
   // Catch images that resolved before React attached the handlers (cache/SSR).
@@ -123,18 +142,62 @@ function Stage({
         <span className="whitespace-nowrap text-xs tabular-nums text-ink-soft">
           {Math.round(zoom * 100)}%
         </span>
+        {copyLink && (
+          <button
+            type="button"
+            onClick={copyLink.onCopy}
+            aria-live="polite"
+            className="grid size-11 place-items-center rounded-md border border-hairline hover:bg-paper"
+            title="Kopiuj link do zdjęcia"
+            aria-label={
+              copyLink.state === 'ok'
+                ? 'Link skopiowany'
+                : copyLink.state === 'fail'
+                  ? 'Nie udało się skopiować linku'
+                  : 'Kopiuj link do zdjęcia'
+            }
+          >
+            {copyLink.state === 'ok' ? (
+              <Check className="size-4 text-ok" aria-hidden="true" />
+            ) : copyLink.state === 'fail' ? (
+              <X className="size-4 text-danger" aria-hidden="true" />
+            ) : (
+              <Link2 className="size-4" aria-hidden="true" />
+            )}
+          </button>
+        )}
       </div>
     </>
   );
 }
 
-export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
+export function Workbench({
+  areas,
+  demo,
+  initialAreaId,
+  initialPhotoId,
+  userId,
+}: {
+  areas: Area[];
+  demo: boolean;
+  initialAreaId?: string;
+  initialPhotoId?: string;
+  userId?: string;
+}) {
   const [localPhotos, setLocalPhotos] = useState<Photo[]>([]);
-  const [areaId, setAreaId] = useState(areas[0]?.id ?? '');
+  const [areaId, setAreaId] = useState(initialAreaId ?? areas[0]?.id ?? '');
   const [view, setView] = useState<'work' | 'report'>('work');
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<QueueFilter>('all');
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(
+    initialPhotoId ?? null,
+  );
+  const [pendingPhoto, setPendingPhoto] = useState<string | 'saved' | null>(
+    initialPhotoId ? null : 'saved',
+  );
+  const [prefs, setPrefs] = useState<NavigationPrefs>(EMPTY_PREFS);
+  const [hydrated, setHydrated] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'ok' | 'fail'>('idle');
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const [demoDecisions, setDemoDecisions] = useState<Record<string, Decision>>({});
@@ -145,8 +208,9 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [extraPhotos, setExtraPhotos] = useState<Record<string, Photo[]>>({});
-  const [areaLoading, setAreaLoading] = useState(false);
-  const [areaLoadError, setAreaLoadError] = useState<string | null>(null);
+  const [areaLoadingId, setAreaLoadingId] = useState<string | null>(null);
+  const [areaErrors, setAreaErrors] = useState<Record<string, string>>({});
+  const areaSeq = useRef(0);
   const objectUrls = useRef<string[]>([]);
 
   const allAreas = useMemo<Area[]>(() => {
@@ -173,58 +237,135 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
 
   const applyAreaPhotos = useCallback(
     (id: string, r: Photo[] | { error: string }) => {
-      if ('error' in r) setAreaLoadError(r.error);
-      else setExtraPhotos((s) => ({ ...s, [id]: r }));
+      if ('error' in r) {
+        setAreaErrors((s) => ({ ...s, [id]: r.error }));
+      } else {
+        setAreaErrors((s) => {
+          const next = { ...s };
+          delete next[id];
+          return next;
+        });
+        setExtraPhotos((s) => ({ ...s, [id]: r }));
+      }
     },
     [],
   );
 
-  const router = useRouter();
+  // Deep-link sync: real and demo areas share their id in the ?rejon param;
+  // local file sets never leak a name into the address bar.
+  const syncAreaUrl = useCallback(
+    (id: string | null, mode: 'push' | 'replace' | 'none') => {
+      if (mode === 'none') return;
+      const url = new URL(window.location.href);
+      // An area switch invalidates the photo param — the photo effect below
+      // re-adds the fresh one once selection settles.
+      url.searchParams.delete('zdjecie');
+      if (id) url.searchParams.set('rejon', id);
+      else url.searchParams.delete('rejon');
+      if (url.href === window.location.href) return;
+      if (mode === 'push') history.pushState(null, '', url);
+      else history.replaceState(null, '', url);
+    },
+    [],
+  );
 
-  // AI results changed server-side suggestions embedded in the photos. The
-  // first area comes from server props — refreshing there re-fetches them;
-  // other areas live only in the client-side cache, so re-fetch directly.
+  // One selection path for picker, popstate and local files. urlMode 'none'
+  // is used by popstate — the address bar is already right and history must
+  // not be rewritten under the user's navigation.
+  const selectArea = useCallback(
+    async (
+      id: string,
+      urlMode: 'push' | 'replace' | 'none' = 'push',
+      photoId?: string | null,
+    ) => {
+      const target = allAreas.find((a) => a.id === id);
+      if (!target) return;
+      const same = target.id === areaId;
+      const seq = ++areaSeq.current;
+      if (!same) {
+        setAreaId(id);
+        setSelectedId(null);
+        setQuery('');
+        setFilter('all');
+        setView('work');
+        setSaveError(null);
+      }
+      // Explicit URL photo wins, then the remembered one, then the first.
+      setPendingPhoto(photoId === undefined ? 'saved' : photoId);
+      syncAreaUrl(target.id === LOCAL_AREA_ID ? null : id, urlMode);
+      // The server-provided initial area and every cached key (including an
+      // empty result) count as loaded — unless they carry an error, in which
+      // case the retry path must reload them.
+      const loaded =
+        !areaErrors[id] &&
+        (id === initialAreaId || Object.hasOwn(extraPhotos, id));
+      if (demo || target.id === LOCAL_AREA_ID || loaded) {
+        setAreaLoadingId(null);
+        return;
+      }
+      setAreaErrors((s) => {
+        const next = { ...s };
+        delete next[id];
+        return next;
+      });
+      setAreaLoadingId(id);
+      try {
+        const r = await getAreaPhotos(id);
+        if (seq !== areaSeq.current) return;
+        applyAreaPhotos(id, r);
+      } catch {
+        if (seq === areaSeq.current) {
+          setAreaErrors((s) => ({
+            ...s,
+            [id]: 'Nie udało się wczytać zdjęć rejonu. Spróbuj ponownie.',
+          }));
+        }
+      } finally {
+        if (seq === areaSeq.current) setAreaLoadingId(null);
+      }
+    },
+    [allAreas, areaId, demo, initialAreaId, extraPhotos, areaErrors, syncAreaUrl, applyAreaPhotos],
+  );
+
+  // Canonicalize once on mount: a missing or unknown ?rejon resolves to the
+  // first area, and the address bar should reflect what is actually shown.
+  const canonicalized = useRef(false);
+  useEffect(() => {
+    if (canonicalized.current) return;
+    canonicalized.current = true;
+    if (area && area.id !== LOCAL_AREA_ID) syncAreaUrl(area.id, 'replace');
+  }, [area, syncAreaUrl]);
+
+  // Back/forward restores the area from the param without touching history.
+  useEffect(() => {
+    const onPop = () => {
+      const params = new URL(window.location.href).searchParams;
+      const target = resolveArea(allAreas, params.get('rejon'));
+      if (target) {
+        void selectArea(target.id, 'none', params.get('zdjecie') ?? undefined);
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, [allAreas, selectArea]);
+
+  // AI results changed server-side suggestions embedded in the photos. Every
+  // real area — including the initially loaded one — is refetched directly:
+  // a router.refresh round trip could serve the cached extraPhotos snapshot.
   const refreshResults = useCallback(() => {
-    if (!area) return;
-    if (area.id === areas[0]?.id) {
-      router.refresh();
-      return;
-    }
+    if (!area || area.id === LOCAL_AREA_ID) return;
     void getAreaPhotos(area.id)
       .then((r) => {
         applyAreaPhotos(area.id, r);
       })
-      .catch(() => setAreaLoadError('Nie udało się odświeżyć wyników AI.'));
-  }, [area, areas, router, applyAreaPhotos]);
+      .catch(() =>
+        setAreaErrors((s) => ({
+          ...s,
+          [area.id]: 'Nie udało się odświeżyć wyników AI.',
+        })),
+      );
+  }, [area, applyAreaPhotos]);
 
-  const changeArea = useCallback(
-    async (id: string) => {
-      setAreaId(id);
-      setSelectedId(null);
-      setQuery('');
-      setFilter('all');
-      setAreaLoadError(null);
-      const target = allAreas.find((a) => a.id === id);
-      if (
-        demo ||
-        !target ||
-        target.id === LOCAL_AREA_ID ||
-        target.photos.length > 0
-      ) {
-        return;
-      }
-      setAreaLoading(true);
-      try {
-        const r = await getAreaPhotos(id);
-        applyAreaPhotos(id, r);
-      } catch {
-        setAreaLoadError('Nie udało się wczytać zdjęć rejonu. Spróbuj ponownie.');
-      } finally {
-        setAreaLoading(false);
-      }
-    },
-    [allAreas, demo, applyAreaPhotos],
-  );
 
   // Demo decisions: hydrate once after mount — reading localStorage during
   // render would diverge from the SSR output. Persistence happens only in
@@ -258,14 +399,19 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
       // Deterministic rule warnings run only on current, non-stale
       // observations. They can downgrade a clean AI verdict to warn, never
       // upgrade anything, and never touch the manual review.
+      // One plan match per photo: feeds AI rule warnings and — for synced
+      // DeepUp photos — the fresh expected color, so they follow the
+      // current QField export instead of a stored, possibly stale or
+      // ambiguous expected_color. Non-DeepUp photos keep their own.
+      const match = photoPlan(area.plan ?? [], p.address);
       let aiVerdict = p.aiVerdict;
       let aiWarnings: string[] | undefined;
       if (p.aiObservations && !p.aiOutdated) {
-        const match = photoPlan(area.plan ?? [], p.address);
         aiWarnings = observationWarnings(
           p.aiObservations,
           match?.color,
           match?.bundle,
+          area.rules,
         );
         if (aiVerdict === 'ok' && aiWarnings.length > 0) aiVerdict = 'warn';
       }
@@ -275,6 +421,9 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
         review: overrides[p.id] ?? p.review,
         aiVerdict,
         aiWarnings,
+        expectedColor: p.source === 'deepup'
+          ? match?.color ?? undefined
+          : p.expectedColor,
       };
     });
   }, [area, decisionsFor]);
@@ -306,6 +455,147 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
   const imageLoaded = current != null && loadedSrc === current.src;
 
   const summary = useMemo(() => summarize(mergedPhotos), [mergedPhotos]);
+
+  /* eslint-disable react-hooks/set-state-in-effect */
+  // ---------- per-account navigation persistence ----------
+  // Effects in this section exist precisely to sync external stores
+  // (localStorage/history) and resolve async area/photo navigation targets.
+  const storageKey = `${NAV_STORAGE_KEY}:${demo ? 'demo' : (userId ?? 'anon')}`;
+
+  // Hydrate after mount only — reading localStorage during render would
+  // diverge from SSR output. Stored ids are filtered to visible areas.
+  useEffect(() => {
+    const validIds = new Set(areas.map((a) => a.id));
+    let parsed = EMPTY_PREFS;
+    try {
+      parsed = parsePrefs(
+        JSON.parse(localStorage.getItem(storageKey) ?? 'null'),
+        validIds,
+      );
+    } catch {
+      parsed = EMPTY_PREFS;
+    }
+    setPrefs(parsed);
+    setHydrated(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Single write path — every pref update lands in storage once hydrated.
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(prefs));
+    } catch {
+      // Storage full/denied — preferences are best-effort only.
+    }
+  }, [hydrated, prefs, storageKey]);
+
+  // Recent list: current area first, newest on top (never local file sets).
+  useEffect(() => {
+    if (!hydrated || !area || area.id === LOCAL_AREA_ID) return;
+    setPrefs((p) =>
+      p.recent[0] === area.id ? p : updateRecent(p, area.id),
+    );
+  }, [hydrated, area]);
+
+  // Resolve a pending photo request once the destination's photos exist and
+  // no load error stands in the way.
+  useEffect(() => {
+    if (
+      !hydrated ||
+      !pendingPhoto ||
+      !area ||
+      areaLoadingId === area.id ||
+      areaErrors[area.id]
+    ) {
+      return;
+    }
+    setSelectedId(
+      resolvePhotoId(
+        area.photos,
+        pendingPhoto === 'saved' ? null : pendingPhoto,
+        prefs.lastPhoto[area.id],
+      ),
+    );
+    setPendingPhoto(null);
+  }, [hydrated, pendingPhoto, area, areaLoadingId, areaErrors, prefs]);
+
+  // Remember the viewed photo per real/demo area.
+  useEffect(() => {
+    if (
+      !hydrated ||
+      !area ||
+      area.id === LOCAL_AREA_ID ||
+      !current ||
+      !isLinkableId(current.id) ||
+      pendingPhoto != null
+    ) {
+      return;
+    }
+    setPrefs((p) =>
+      p.lastPhoto[area.id] === current.id
+        ? p
+        : rememberPhoto(p, area.id, current.id),
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hydrated, area, current?.id, pendingPhoto]);
+
+  // Keep ?zdjecie= in sync via replaceState — never on local file sets, and
+  // only while the rendered area still matches the address bar's ?rejon.
+  useEffect(() => {
+    if (!hydrated || pendingPhoto != null || !area) return;
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('rejon') !== area.id) return;
+    if (current && area.id !== LOCAL_AREA_ID && isLinkableId(current.id)) {
+      url.searchParams.set('zdjecie', current.id);
+    } else {
+      url.searchParams.delete('zdjecie');
+    }
+    if (url.href !== window.location.href) {
+      history.replaceState(null, '', url);
+    }
+  }, [hydrated, pendingPhoto, area, current]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  const onToggleFavorite = useCallback((id: string) => {
+    setPrefs((p) => toggleFavorite(p, id));
+  }, []);
+
+  // Live progress for areas whose photos are already loaded — a human save
+  // is reflected immediately and AI verdicts are never counted.
+  const localProgress = useMemo(() => {
+    const out: Record<string, { total: number; reviewed: number }> = {};
+    for (const a of allAreas) {
+      const loaded =
+        demo ||
+        a.id === LOCAL_AREA_ID ||
+        a.id === initialAreaId ||
+        Object.hasOwn(extraPhotos, a.id);
+      if (loaded) {
+        out[a.id] = {
+          total: a.photos.length,
+          reviewed: reviewedCount(a.photos, decisionsFor(a)),
+        };
+      }
+    }
+    return out;
+  }, [allAreas, demo, initialAreaId, extraPhotos, decisionsFor]);
+
+  const copyPhotoLink = useCallback(async () => {
+    if (!area || !current) return;
+    // Origin+path only — never copies unrelated params, tokens or hash.
+    const url = new URL(window.location.pathname, window.location.origin);
+    url.searchParams.set('rejon', area.id);
+    url.searchParams.set('zdjecie', current.id);
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setCopyState('ok');
+    } catch {
+      setCopyState('fail');
+    }
+    window.setTimeout(() => setCopyState('idle'), 2500);
+  }, [area, current]);
+
 
   const selectPhoto = useCallback(
     (id: string) => {
@@ -370,7 +660,10 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
       });
       setLocalDecisions({});
       setLocalPhotos(photos);
+      areaSeq.current += 1;
+      setAreaLoadingId(null);
       setAreaId(LOCAL_AREA_ID);
+      syncAreaUrl(null, 'push');
       setSelectedId(photos[0]?.id ?? null);
       setQuery('');
       setFilter('all');
@@ -381,7 +674,7 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
           : null,
       );
     },
-    [saving, localPhotos, localDecisions, drafts],
+    [saving, localPhotos, localDecisions, drafts, syncAreaUrl],
   );
 
   async function handleSave(decision: Decision) {
@@ -482,22 +775,19 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
           <span className="order-1">
             <Logo />
           </span>
-          <label className="order-3 flex w-full items-center gap-2 text-xs text-ink-soft sm:order-2 sm:ml-auto sm:w-auto">
-            <span className="hidden sm:inline">Rejon</span>
-            <select
-              value={area.id}
-              aria-label="Rejon"
+          <div className="order-3 w-full sm:order-2 sm:ml-auto sm:w-auto">
+            <AreaPicker
+              areas={allAreas}
+              current={area}
               disabled={saving}
-              onChange={(e) => void changeArea(e.target.value)}
-              className="h-11 w-full rounded-md border border-hairline bg-paper px-2 text-sm text-ink focus-visible:border-cobalt sm:w-auto sm:max-w-[360px]"
-            >
-              {allAreas.map((a) => (
-                <option key={a.id} value={a.id}>
-                  {a.name} · {a.project}
-                </option>
-              ))}
-            </select>
-          </label>
+              onSelect={(id) => void selectArea(id)}
+              favorites={prefs.favorites}
+              recent={prefs.recent}
+              progress={localProgress}
+              onToggleFavorite={onToggleFavorite}
+              fetchStats={demo ? undefined : getAreaProgress}
+            />
+          </div>
           {demo || isLocal ? (
             <span className="order-2 ml-auto rounded-md border border-warn/40 bg-warn/10 px-2 py-1 text-[11px] font-medium text-warn sm:order-3 sm:ml-0">
               {isLocal ? 'Pliki lokalne' : 'Dane demonstracyjne'}
@@ -566,10 +856,18 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
                 onResults={refreshResults}
               />
             )}
+            {area.canReview && area.projectId && (
+              <Completeness
+                key={area.projectId}
+                projectId={area.projectId}
+                name={area.project}
+              />
+            )}
             <button
               type="button"
               onClick={() => setView('report')}
-              className="flex h-11 items-center gap-1.5 rounded-md bg-cobalt px-3 text-sm font-medium text-white hover:bg-cobalt-ink"
+              disabled={areaLoadingId === area.id || !!areaErrors[area.id]}
+              className="flex h-11 items-center gap-1.5 rounded-md bg-cobalt px-3 text-sm font-medium text-white hover:bg-cobalt-ink disabled:opacity-50"
             >
               <Printer className="size-4" aria-hidden="true" />
               Raport
@@ -650,9 +948,9 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
             onFilter={setFilter}
             synthetic={isSynthetic}
             emptyText={
-              areaLoading
+              areaLoadingId === area.id
                 ? 'Wczytywanie zdjęć rejonu…'
-                : (areaLoadError ?? undefined)
+                : (areaErrors[area.id] ?? undefined)
             }
           />
         </div>
@@ -661,6 +959,21 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
           aria-label="Podgląd zdjęcia"
           className="flex min-h-0 flex-col border-b border-hairline lg:h-full lg:w-[50%] lg:border-b-0 lg:border-r"
         >
+          {current && areaErrors[area.id] && (
+            <p
+              role="alert"
+              className="flex items-center justify-between gap-2 border-b border-danger/30 bg-danger/10 px-3 py-1.5 text-xs text-danger"
+            >
+              {areaErrors[area.id]}
+              <button
+                type="button"
+                onClick={() => void selectArea(area.id, 'none')}
+                className="font-medium underline underline-offset-2"
+              >
+                Spróbuj ponownie
+              </button>
+            </p>
+          )}
           {current ? (
             <Stage
               key={current.id}
@@ -671,7 +984,27 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
               saving={saving}
               onLoaded={setLoadedSrc}
               onFailed={setFailedSrc}
+              copyLink={
+                !isLocal && isLinkableId(current.id)
+                  ? { onCopy: () => void copyPhotoLink(), state: copyState }
+                  : undefined
+              }
             />
+          ) : areaErrors[area.id] ? (
+            <div className="grid aspect-[4/3] w-full place-items-center gap-2 bg-stage text-sm text-white/60 lg:aspect-auto lg:flex-1">
+              <p>{areaErrors[area.id]}</p>
+              <button
+                type="button"
+                onClick={() => void selectArea(area.id, 'none')}
+                className="h-9 rounded-md border border-white/30 px-3 text-white hover:bg-white/10"
+              >
+                Spróbuj ponownie
+              </button>
+            </div>
+          ) : areaLoadingId === area.id ? (
+            <div className="grid aspect-[4/3] w-full place-items-center bg-stage text-sm text-white/60 lg:aspect-auto lg:flex-1">
+              Wczytywanie zdjęć rejonu…
+            </div>
           ) : (
             <div className="grid aspect-[4/3] w-full place-items-center bg-stage text-sm text-white/60 lg:aspect-auto lg:flex-1">
               Brak zdjęcia do wyświetlenia
@@ -747,7 +1080,9 @@ export function Workbench({ areas, demo }: { areas: Area[]; demo: boolean }) {
             />
           ) : (
             <section className="grid h-full place-items-center bg-surface p-6 text-center text-sm text-ink-soft">
-              {mergedPhotos.length === 0
+              {areaLoadingId === area.id || areaErrors[area.id]
+                ? null
+                : mergedPhotos.length === 0
                 ? 'Brak zdjęć w tym rejonie.'
                 : 'Brak zdjęć dla wybranych filtrów — zmień wyszukiwanie lub filtr.'}
             </section>

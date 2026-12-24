@@ -11,6 +11,7 @@ import {
 } from '@/lib/openrouter';
 import { photoPlan } from '@/lib/matching';
 import { readPhoto } from '@/lib/photos';
+import { loadRules } from '@/lib/rule-store';
 import {
   createClient,
   loadProjectPlan,
@@ -306,11 +307,18 @@ export async function analyzePhoto(
   const hash = await sha256(blob);
 
   const plan = await loadProjectPlan(supabase, projectId);
+  let rules;
+  try {
+    rules = await loadRules(supabase, projectId, organizationId);
+  } catch {
+    return { error: 'Nie udało się wczytać reguł projektu.' };
+  }
   const match = photoPlan(plan, (photo.address as string) ?? '');
   const context = {
     category: (photo.category as string) ?? undefined,
     expectedColor: match?.color ?? undefined,
     bundle: match?.bundle ?? undefined,
+    rules,
   };
 
   let suggestion: Suggestion;
@@ -513,10 +521,18 @@ export async function analyzeAreaBatch(
     }
   }
 
-  // Plan is fetched once per non-empty batch, never per photo.
+  // Plan and rules are fetched once per non-empty batch, never per photo.
   const plan = pending.length
     ? await loadProjectPlan(supabase, project.id)
     : [];
+  let rules;
+  try {
+    rules = pending.length
+      ? await loadRules(supabase, project.id, project.organization_id)
+      : undefined;
+  } catch {
+    return { error: 'Nie udało się wczytać reguł projektu.' };
+  }
 
   const results = await Promise.all(
     pending.map(async (photo): Promise<'ok' | 'failed'> => {
@@ -526,6 +542,7 @@ export async function analyzeAreaBatch(
         category: photo.category ?? undefined,
         expectedColor: match?.color ?? undefined,
         bundle: match?.bundle ?? undefined,
+        rules,
       };
       try {
         const blob = photo.blob ?? (await readPhoto(supabase, id));

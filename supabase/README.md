@@ -24,10 +24,14 @@ produkcji. Zakładamy ręczną aplikację na projekt testowy/staging w Supabase.
    ręcznie, nigdy na produkcji): `supabase/migrations/0001_foundation.sql`,
    `0002_vision.sql`, `0003_deepup.sql`, `0004_returning_policies.sql`,
    `0005_photo_update_policy.sql`, `0006_reviewer_profiles.sql`,
-   `0007_plan.sql`, `0008_suggestion_verdict.sql`, `0009_analysis.sql` i
-   `0010_deepup_layers.sql`. Bez `0009_analysis.sql` analiza AI odmawia
-   działania; bez `0010_deepup_layers.sql` niedostępna jest synchronizacja
-   geometrii warstw DeepUp.
+   `0007_plan.sql`, `0008_suggestion_verdict.sql`, `0009_analysis.sql`,
+   `0010_deepup_layers.sql`, `0011_rules.sql`, `0012_documentation.sql` i `0013_area_progress.sql`.
+   Bez `0009_analysis.sql` analiza AI odmawia działania; bez
+   `0010_deepup_layers.sql` niedostępna jest synchronizacja geometrii
+   warstw DeepUp; bez `0011_rules.sql` reguły kontroli działają wyłącznie
+   na wartościach domyślnych; bez `0012_documentation.sql` niedostępna jest
+   ocena kompletności dokumentacji; `0013_area_progress.sql` dodaje liczniki
+   postępu przeglądu w widoku wyboru rejonu.
 3. Wyłącz rejestrację: Authentication → Sign In / Providers →
    „Allow new users to sign up" = off.
 4. Utwórz pierwszego użytkownika: Authentication → Users → Add user

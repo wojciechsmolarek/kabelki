@@ -210,9 +210,11 @@ function ObservationDetails({ o }: { o: Observations }) {
 function SuggestionBlock({
   suggestion,
   planMatch,
+  rules,
 }: {
   suggestion: Suggestion;
   planMatch: { color: string | null; bundle: string | null } | undefined;
+  rules?: Area['rules'];
 }) {
   const legacy = suggestion.version !== ANALYSIS_VERSION;
   // Rule warnings only mean something for the current bytes — a stale result
@@ -223,6 +225,7 @@ function SuggestionBlock({
           suggestion.observations,
           planMatch?.color,
           planMatch?.bundle,
+          rules,
         )
       : [];
   const verdict = suggestion.verdict;
@@ -484,6 +487,7 @@ function RealBody({
           <SuggestionBlock
             suggestion={suggestion}
             planMatch={photoPlan(area.plan ?? [], photo.address)}
+            rules={area.rules}
           />
         )}
 

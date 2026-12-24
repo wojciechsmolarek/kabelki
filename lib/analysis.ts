@@ -1,6 +1,6 @@
 // Shared pure module for the versioned structured AI cache — used by the
 // server actions, the loaders and the client panel. No server-only imports.
-import { rosslebenDepth } from './inspection';
+import { defaults, type Rules } from './rules';
 
 export const ANALYSIS_VERSION = 1;
 
@@ -163,6 +163,7 @@ export function observationWarnings(
   o: Observations,
   expectedColor?: string | null,
   bundle?: string | null,
+  rules: Rules = defaults,
 ): string[] {
   const warnings: string[] = [];
 
@@ -177,10 +178,10 @@ export function observationWarnings(
     } else {
       const threshold =
         o.route === 'across'
-          ? rosslebenDepth.crossingCm
+          ? rules.crossingCm
           : o.route === 'along'
-            ? rosslebenDepth.alongRoadCm
-            : rosslebenDepth.lineCm;
+            ? rules.alongRoadCm
+            : rules.lineCm;
       if (o.measurement_cm! < threshold) {
         warnings.push(
           `Przykrycie ${o.measurement_cm} cm poniżej minimum ${threshold} cm.`,
@@ -189,7 +190,7 @@ export function observationWarnings(
     }
   }
 
-  if (o.category === 'marker' && o.marker_visible !== true) {
+  if (rules.markerIntervention && o.category === 'marker' && o.marker_visible !== true) {
     warnings.push('Niepotwierdzony marker.');
   }
 

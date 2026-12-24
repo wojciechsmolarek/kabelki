@@ -179,6 +179,44 @@ before(async () => {
     .replace(/create index deepup_features_gix.*\n/, '');
   await db.exec(sql10);
 
+  const sql11 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0011_rules.sql',
+    ),
+    'utf8',
+  );
+  await db.exec(sql11);
+
+  // PGlite has no PostGIS: keep the role guard and grants verbatim, stub
+  // only the geospatial return expression.
+  const sql12 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0012_documentation.sql',
+    ),
+    'utf8',
+  ).replace(/return \([\s\S]*?\);\nend;/, "return '{}'::jsonb;\nend;");
+  await db.exec(sql12);
+
+  const sql13 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0013_area_progress.sql',
+    ),
+    'utf8',
+  );
+  await db.exec(sql13);
+
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.
   const bootstrap = readFileSync(
@@ -323,6 +361,48 @@ test('reviewable_areas view matches review rights', async () => {
   await asUser(U.grp, async () => {
     assert.equal((await q('select id from public.reviewable_areas')).length, 0);
     assert.equal((await q(`select public.can_review_area('${A1}') v`))[0].v, false);
+  });
+});
+
+test('area_progress: per-area review counters follow caller visibility', async () => {
+  // A1 has two photos (PH1, PH5), A2 one (PH2) — decision on PH1 is made
+  // inside a transaction that rolls back so no other test sees it.
+  await asUser(U.admin, async () => {
+    await db.exec('begin');
+    try {
+      await q(
+        `insert into public.reviews (photo_id, reviewer_id, decision, note)
+         values ('${PH1}','${U.admin}','ok','x')`,
+      );
+      const rows = await q(
+        `select area_id, total, reviewed from public.area_progress order by area_id`,
+      );
+      const byId = Object.fromEntries(
+        rows.map((r) => [String(r.area_id), r]),
+      );
+      assert.equal(byId[A1]?.total, 2);
+      assert.equal(byId[A1]?.reviewed, 1);
+      assert.equal(byId[A2]?.total, 1);
+      assert.equal(byId[A2]?.reviewed, 0);
+    } finally {
+      await db.exec('rollback');
+    }
+  });
+
+  // security_invoker: a group member only sees the assigned area's row.
+  await asUser(U.grp, async () => {
+    const rows = await q('select area_id from public.area_progress');
+    assert.deepEqual(
+      rows.map((r) => String(r.area_id)).sort(),
+      [A1],
+    );
+  });
+  await asUser(U.ctrl, async () => {
+    const rows = await q('select area_id from public.area_progress');
+    assert.deepEqual(
+      rows.map((r) => String(r.area_id)).sort(),
+      [A1, A2].sort(),
+    );
   });
 });
 
@@ -689,4 +769,142 @@ test('deepup layers: staged snapshots invisible until published, admin-only', as
       );
     });
   }
+});
+
+test('rule versions: sequential, admin-only, strictly validated', async () => {
+  // Org admin writes org-wide v1 and project-scoped v1; defaults fill the rest.
+  await asUser(U.admin, async () => {
+    await q(
+      `insert into public.rule_versions (organization_id, project_id, version, overrides)
+       values ('${ORG1}', null, 1, '{"lineCm":55}')`,
+    );
+    await q(
+      `insert into public.rule_versions (organization_id, project_id, version, overrides)
+       values ('${ORG1}', '${P1}', 1, '{"tapeMin":1,"tapeMax":4,"markerEnds":false}')`,
+    );
+    // Version must be max+1 — skipping ahead fails the trigger.
+    await assert.rejects(
+      q(
+        `insert into public.rule_versions (organization_id, project_id, version, overrides)
+         values ('${ORG1}', '${P1}', 3, '{}')`,
+      ),
+      /Oczekiwano wersji/,
+    );
+    // Duplicate version is impossible even racing past the trigger.
+    await assert.rejects(
+      q(
+        `insert into public.rule_versions (organization_id, project_id, version, overrides)
+         values ('${ORG1}', '${P1}', 1, '{}')`,
+      ),
+    );
+    // Strict validation: unknown key, non-integer, unpaired tape bound.
+    await assert.rejects(
+      q(
+        `insert into public.rule_versions (organization_id, project_id, version, overrides)
+         values ('${ORG1}', null, 2, '{"bogus":1}')`,
+      ),
+    );
+    await assert.rejects(
+      q(
+        `insert into public.rule_versions (organization_id, project_id, version, overrides)
+         values ('${ORG1}', null, 2, '{"lineCm":40.5}')`,
+      ),
+    );
+    await assert.rejects(
+      q(
+        `insert into public.rule_versions (organization_id, project_id, version, overrides)
+         values ('${ORG1}', null, 2, '{"tapeMin":2}')`,
+      ),
+    );
+    // Next sequential version inserts fine.
+    await q(
+      `insert into public.rule_versions (organization_id, project_id, version, overrides)
+       values ('${ORG1}', '${P1}', 2, '{"lineCm":70}')`,
+    );
+  });
+
+  // Current view exposes only the newest version per scope.
+  await asUser(U.admin, async () => {
+    const cur = await q(
+      `select project_id, version, overrides from public.current_rule_versions
+       where organization_id='${ORG1}' order by version`,
+    );
+    assert.equal(cur.length, 2);
+    assert.equal(
+      (cur.find((r) => r.project_id === P1) as Row).version,
+      2,
+    );
+    // created_by was filled from auth.uid(), not supplied by the client.
+    const who = await q(
+      `select created_by from public.rule_versions where organization_id='${ORG1}' limit 1`,
+    );
+    assert.equal(who[0].created_by, U.admin);
+  });
+
+  // Controller (member, not admin): reads both scopes, cannot write.
+  await asUser(U.ctrl, async () => {
+    assert.equal(
+      (await q(`select id from public.rule_versions where organization_id='${ORG1}'`)).length,
+      3,
+    );
+    assert.equal(
+      (await q(`select id from public.current_rule_versions where organization_id='${ORG1}'`)).length,
+      2,
+    );
+    assert.ok(
+      await denied(() =>
+        q(
+          `insert into public.rule_versions (organization_id, project_id, version, overrides)
+           values ('${ORG1}', null, 2, '{}')`,
+        ),
+      ),
+      'non-admin insert must fail',
+    );
+  });
+
+  // Foreign org admin cannot write or read ORG1 rules, nor attach a version
+  // to a project they do not own.
+  await asUser(U.other, async () => {
+    assert.equal(
+      (await q(`select id from public.rule_versions where organization_id='${ORG1}'`)).length,
+      0,
+    );
+    assert.ok(
+      await denied(() =>
+        q(
+          `insert into public.rule_versions (organization_id, project_id, version, overrides)
+           values ('${ORG1}', null, 2, '{}')`,
+        ),
+      ),
+    );
+    await q(
+      `insert into public.rule_versions (organization_id, project_id, version, overrides)
+       values ('${ORG2}', '${P3}', 1, '{"lineCm":60}')`,
+    );
+    assert.ok(
+      await denied(() =>
+        q(
+          `insert into public.rule_versions (organization_id, project_id, version, overrides)
+           values ('${ORG2}', '${P1}', 1, '{}')`,
+        ),
+      ),
+      'project from another org must not accept rules',
+    );
+  });
+});
+
+test('documentation_input: reviewer guard, others denied', async () => {
+  const call = `select public.documentation_input('${P1}') as doc`;
+  await asUser(U.admin, async () => {
+    assert.deepEqual(await q(call), [{ doc: {} }]);
+  });
+  await asUser(U.ctrl, async () => {
+    assert.deepEqual(await q(call), [{ doc: {} }]);
+  });
+  await asUser(U.grp, async () => {
+    await assert.rejects(q(call), /insufficient_privilege|42501/);
+  });
+  await asUser(U.other, async () => {
+    await assert.rejects(q(call), /insufficient_privilege|42501/);
+  });
 });

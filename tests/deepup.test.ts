@@ -225,6 +225,25 @@ describe('iterateWfs', () => {
     );
   });
 
+  it('odrzuca brakujący, tekstowy lub rozbieżny numberReturned', async () => {
+    await assert.rejects(
+      collect([{ numberMatched: 1, features: [feat('a')] }]),
+      /numberReturned/,
+    );
+    await assert.rejects(
+      collect([
+        { numberReturned: '1', numberMatched: 1, features: [feat('a')] },
+      ]),
+      /numberReturned/,
+    );
+    await assert.rejects(
+      collect([
+        { numberReturned: 5, numberMatched: 1, features: [feat('a')] },
+      ]),
+      /numberReturned/,
+    );
+  });
+
   it('project_boundary discovery nie używa sortBy', async () => {
     const body = {
       type: 'FeatureCollection',

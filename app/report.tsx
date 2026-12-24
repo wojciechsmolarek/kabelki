@@ -2,12 +2,12 @@
 
 import { ArrowLeft, Printer } from 'lucide-react';
 import {
-  rosslebenDepth,
   statusLabels,
   summarize,
   type Area,
   type Photo,
 } from '@/lib/inspection';
+import { defaults } from '@/lib/rules';
 import { key as addressKey, streetOf } from '@/lib/matching';
 import { aiOutdatedMeta, aiVerdictMeta, statusMeta, statusOf } from './queue';
 
@@ -82,6 +82,36 @@ function ItemList({ area, photos }: { area: Area; photos: Photo[] }) {
       ))}
     </ul>
   );
+}
+
+// Rule-driven manual checklist — only enabled requirements are shown.
+function routeNotes(area: Area): string[] {
+  const rules = area.rules ?? defaults;
+  const notes = [
+    `Przykrycie od wierzchu najwyższego pakietu do poziomu nawierzchni: standardowo minimum ${rules.lineCm} cm, wzdłuż drogi ${rules.alongRoadCm} cm, w poprzek ${rules.crossingCm} cm.`,
+    `Zdjęcie co ${rules.depthEvery} m.`,
+    `Zagęszczenie: co ${rules.compactionEvery} m.`,
+    'Oba wymogi niezależnie od nawierzchni.',
+    `Taśma ostrzegawcza: ${rules.tapeMin}–${rules.tapeMax} zdjęcia na 100 m.`,
+  ];
+  if (rules.markerIntervention || rules.markerEnds) {
+    notes.push(
+      `Sprawdź markery${rules.markerIntervention ? ' przy każdej ingerencji' : ''}${rules.markerIntervention && rules.markerEnds ? ' oraz' : ''}${rules.markerEnds ? ' na początku i końcu pakietu' : ''}.`,
+    );
+  }
+  if (rules.activeHouse) {
+    notes.push('Aktywny klient: rurka dokumentowana pod domem.');
+  }
+  if (rules.inactiveContext) {
+    notes.push('Nieaktywny klient: zalecane zbliżenie wpinki i widok lokalizacyjny.');
+  }
+  if (rules.geolocation) {
+    notes.push('Wymagana geolokalizacja zdjęć.');
+  }
+  notes.push(
+    'Brak kilometrażu i statusu klientów w imporcie — ocena zdjęć nie potwierdza kompletności trasy ani przyłączy.',
+  );
+  return notes;
 }
 
 export function Report({
@@ -271,12 +301,7 @@ export function Report({
             Kontrola trasy · do weryfikacji ręcznej
           </h2>
           <p className="mt-2 text-sm leading-6 text-ink-soft">
-            {`Przykrycie od wierzchu najwyższego pakietu do poziomu nawierzchni: standardowo minimum ${rosslebenDepth.lineCm} cm, wzdłuż drogi ${rosslebenDepth.alongRoadCm} cm, w poprzek ${rosslebenDepth.crossingCm} cm.`}
-            Zdjęcie co 50 m. Zagęszczenie: co 100 m. Oba wymogi niezależnie od
-            nawierzchni. Taśma ostrzegawcza: 2–3 zdjęcia na 100 m. Sprawdź
-            markery przy każdej ingerencji oraz na początku i końcu pakietu.
-            Brak kilometrażu i statusu klientów w imporcie — ocena zdjęć nie
-            potwierdza kompletności trasy ani przyłączy.
+            {routeNotes(area).join(' ')}
           </p>
         </section>
 

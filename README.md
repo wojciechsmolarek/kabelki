@@ -114,6 +114,23 @@ projektu do `plan_addresses` i dopina `photos.expected_color`.
   nie oznacza braku obiektu w terenie. Import nie udowadnia kompletności
   dokumentacji budowy.
 
+## Kompletność dokumentacji
+
+- Przycisk „Kompletność" w warsztacie (projekty powiązane z DeepUp) otwiera
+  ocenę pokrycia dokumentacji na podstawie zsynchronizowanej geometrii
+  (migracja 0012, funkcja `documentation_input`). Tematy: przykrycie,
+  zagęszczanie, taśma, markery, połączenia, krańce rur, przyłącza,
+  geolokalizacja.
+- Ocena działa wyłącznie na ostatniej **opublikowanej** migawce geometrii i
+  wymaga wcześniej: synchronizacji zdjęć oraz synchronizacji geometrii —
+  niepełny zestaw warstw albo rozbieżna liczba zdjęć przerywa ocenę
+  komunikatem zamiast dać fałszywy wynik.
+- Korytarz 5 m wokół obiektu służy tylko do wyszukiwania zdjęć —
+  nie potwierdza przypisania zdjęcia do obiektu. Kilometraż liczony jest od
+  początku pojedynczej trasy; końcówki krótsze niż interwał nie dostają
+  oceny. Stany to sygnały do weryfikacji człowieka — nigdy decyzja
+  odbiorowa.
+
 ## Ograniczenia
 
 - Dane demonstracyjne i wyniki kontroli NIE są dowodem wykonania ani

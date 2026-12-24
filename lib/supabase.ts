@@ -1,6 +1,7 @@
 import { createServerClient } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { cacheState, parseObservations } from '@/lib/analysis';
+import { resolveRules, validateOverrides, type Overrides } from '@/lib/rules';
 import type { Area, Decision, Photo, PlanEntry } from '@/lib/inspection';
 import { key as addressKey, streetOf } from '@/lib/matching';
 
@@ -46,7 +47,7 @@ async function paginate<T>(build: () => Builder<T>): Promise<T[]> {
   const rows: T[] = [];
   for (let from = 0; ; ) {
     const { data, error } = await build().range(from, from + PAGE - 1);
-    if (error) throw new Error(error.message);
+    if (error) throw Object.assign(new Error(error.message), error);
     if (!data || data.length === 0) return rows;
     rows.push(...data);
     from += data.length;
@@ -78,7 +79,7 @@ async function paginateFast<T>(
 }
 
 const PHOTO_COLS =
-  'id, area_id, address, category, captured_at, expected_color, observed_color, depth_cm, crossing, source_modified_at';
+  'id, area_id, address, category, captured_at, expected_color, observed_color, depth_cm, crossing, source, source_modified_at';
 
 interface SuggestionRow {
   photo_id: string;
@@ -133,6 +134,7 @@ function decoratePhotos(
       category: p.category ?? '',
       capturedAt: p.captured_at ?? '',
       src: `/photos/${p.id}`,
+      source: p.source ?? undefined,
       expectedColor: p.expected_color ?? undefined,
       observedColor: p.observed_color ?? undefined,
       depthCm: p.depth_cm ?? undefined,
@@ -244,6 +246,7 @@ interface PhotoRow {
   observed_color: string | null;
   depth_cm: number | null;
   crossing: boolean | null;
+  source: string | null;
   source_modified_at: string | null;
 }
 
@@ -309,6 +312,60 @@ export async function loadAreas(): Promise<Area[]> {
           }>,
       )
     : [];
+  // Effective rules per project: org-wide version + project version, one
+  // batch read for all organizations involved. A read failure degrades to
+  // defaults rather than locking reviewers out of their photos.
+  const orgIds = [
+    ...new Set(
+      areaRows
+        .map((a) => a.projects?.organization_id)
+        .filter((id): id is string => typeof id === 'string'),
+    ),
+  ];
+  const globalOv = new Map<string, Overrides>();
+  const projectOv = new Map<string, Overrides>();
+  const missingRulesTable = (e: unknown) =>
+    typeof e === 'object' &&
+    e !== null &&
+    'code' in e &&
+    ((e as { code?: string }).code === '42P01' ||
+      (e as { code?: string }).code === 'PGRST205');
+  let ruleRows: {
+    organization_id: string;
+    project_id: string | null;
+    overrides: unknown;
+  }[] = [];
+  try {
+    ruleRows = orgIds.length
+      ? await paginate<{
+          organization_id: string;
+          project_id: string | null;
+          overrides: unknown;
+        }>(
+          () =>
+            supabase
+              .from('current_rule_versions')
+              .select('organization_id, project_id, overrides')
+              .in('organization_id', orgIds)
+              .order('id') as unknown as Builder<{
+              organization_id: string;
+              project_id: string | null;
+              overrides: unknown;
+            }>,
+        )
+      : [];
+    for (const r of ruleRows) {
+      const ov = validateOverrides(r.overrides);
+      if (!ov) throw new Error('invalid stored rule overrides');
+      if (r.project_id == null) globalOv.set(r.organization_id, ov);
+      else projectOv.set(r.project_id, ov);
+    }
+  } catch (e) {
+    // Only a missing/refreshing schema degrades to defaults — every other
+    // failure must surface instead of silently applying wrong thresholds.
+    if (!missingRulesTable(e)) throw e;
+  }
+
   const planByProject = new Map<string, PlanEntry[]>();
   for (const r of planRows) {
     const list = planByProject.get(r.project_id) ?? [];
@@ -327,10 +384,15 @@ export async function loadAreas(): Promise<Area[]> {
       name: a.name,
       canReview: reviewable.has(a.id),
       organizationId: a.projects?.organization_id,
+      projectId: a.projects?.id,
       isAdmin:
         a.projects?.organization_id != null &&
         adminOf.has(a.projects.organization_id),
       plan,
+      rules: resolveRules(
+        globalOv.get(a.projects?.organization_id ?? '') ?? {},
+        projectOv.get(a.projects?.id ?? '') ?? {},
+      ),
       photos: [],
     };
   });

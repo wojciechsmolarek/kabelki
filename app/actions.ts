@@ -14,7 +14,19 @@ export async function signIn(formData: FormData) {
 
   const supabase = await createClient();
   const { error } = await supabase.auth.signInWithPassword({ email, password });
-  redirect(error ? '/?error=login' : '/');
+  // Keep the requested area deep link across the round trip; only a UUID is
+  // ever carried, and it is a query param — never a redirect target.
+  const params = new URLSearchParams();
+  if (error) params.set('error', 'login');
+  const rejon = String(formData.get('rejon') ?? '');
+  if (UUID_RE.test(rejon)) params.set('rejon', rejon);
+  // The photo half of the deep link only survives together with its area.
+  const zdjecie = String(formData.get('zdjecie') ?? '');
+  if (UUID_RE.test(rejon) && UUID_RE.test(zdjecie)) {
+    params.set('zdjecie', zdjecie);
+  }
+  const suffix = params.toString();
+  redirect(suffix ? `/?${suffix}` : '/');
 }
 
 export async function signOut() {

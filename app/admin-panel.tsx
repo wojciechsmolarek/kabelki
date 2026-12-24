@@ -11,6 +11,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { VisionModel } from '@/lib/openrouter';
 import { layers, type Layer } from '@/lib/deepup-layers';
+import { RuleEditor } from './rule-editor';
 import {
   discoverProjects,
   linkProject,
@@ -475,6 +476,7 @@ function Body({ organizationId }: { organizationId?: string }) {
               </p>
               {p.linkedProjectId ? (
                 <>
+                  <RuleEditor projectId={p.linkedProjectId} />
                   <button
                     type="button"
                     onClick={() => sync(p.linkedProjectId!)}
