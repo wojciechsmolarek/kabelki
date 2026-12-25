@@ -131,6 +131,23 @@ projektu do `plan_addresses` i dopina `photos.expected_color`.
   oceny. Stany to sygnały do weryfikacji człowieka — nigdy decyzja
   odbiorowa.
 
+## Mapa dokumentacji
+
+- Przycisk „Mapa" w warsztacie (projekty powiązane z DeepUp oraz demo)
+  otwiera interaktywną mapę wskazań do kontroli na podstawie funkcji
+  `documentation_map` (migracja 0014). Pokazuje wyłącznie braki zdjęć
+  w pobliżu i przerwy w pomiarach głębokości — te same wskazania co ocena
+  kompletności, ale na tle tras, wykopów i rur.
+- Geometria zwracana z serwera jest **uproszczona do wyświetlania**
+  (`st_simplify` z tolerancją 0,2 m w lokalnym układzie UTM) i zawiera
+  tylko współrzędne — żadne atrybuty obiektów DeepUp nie są ujawniane.
+  Uprawnienia i migawka danych są identyczne jak w ocenie kompletności.
+- Ograniczenia: wskazania to sygnały do weryfikacji, nie potwierdzone
+  braki; obiekty bez geometrii są liczone osobno i nie pojawiają się na
+  mapie; podkład OpenStreetMap jest opcjonalny i włączany ręcznie
+  (jedynie wtedy przeglądarka kontaktuje się z zewnętrznym serwerem
+  kafelków).
+
 ## Ograniczenia
 
 - Dane demonstracyjne i wyniki kontroli NIE są dowodem wykonania ani

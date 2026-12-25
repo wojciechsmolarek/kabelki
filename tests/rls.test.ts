@@ -217,6 +217,20 @@ before(async () => {
   );
   await db.exec(sql13);
 
+  // 0014 reuses the 0012 snapshot; stub the same geospatial return so the
+  // role guard and grants run verbatim without PostGIS.
+  const sql14 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0014_documentation_map.sql',
+    ),
+    'utf8',
+  ).replace(/return \([\s\S]*?\);\nend;/, 'return inspection;\nend;');
+  await db.exec(sql14);
+
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.
   const bootstrap = readFileSync(
@@ -895,6 +909,22 @@ test('rule versions: sequential, admin-only, strictly validated', async () => {
 
 test('documentation_input: reviewer guard, others denied', async () => {
   const call = `select public.documentation_input('${P1}') as doc`;
+  await asUser(U.admin, async () => {
+    assert.deepEqual(await q(call), [{ doc: {} }]);
+  });
+  await asUser(U.ctrl, async () => {
+    assert.deepEqual(await q(call), [{ doc: {} }]);
+  });
+  await asUser(U.grp, async () => {
+    await assert.rejects(q(call), /insufficient_privilege|42501/);
+  });
+  await asUser(U.other, async () => {
+    await assert.rejects(q(call), /insufficient_privilege|42501/);
+  });
+});
+
+test('documentation_map: reviewer guard, others denied', async () => {
+  const call = `select public.documentation_map('${P1}') as doc`;
   await asUser(U.admin, async () => {
     assert.deepEqual(await q(call), [{ doc: {} }]);
   });

@@ -47,6 +47,7 @@ import { DecisionPanel, type Draft } from './decision-panel';
 import { Logo } from './logo';
 import { Queue, statusMeta, statusOf, type QueueFilter } from './queue';
 import { Completeness } from './completeness';
+import { MapButton } from './map-button';
 import { Report } from './report';
 import { VisionPanel } from './vision-panel';
 
@@ -854,6 +855,14 @@ export function Workbench({
                 photo={current}
                 demo={demo}
                 onResults={refreshResults}
+              />
+            )}
+            {area.canReview && !isLocal && (area.projectId || demo) && (
+              <MapButton
+                key={area.projectId ?? 'demo'}
+                projectId={area.projectId}
+                name={area.project}
+                demo={demo}
               />
             )}
             {area.canReview && area.projectId && (
