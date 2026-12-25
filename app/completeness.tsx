@@ -151,6 +151,7 @@ export function Completeness({
       <button
         type="button"
         onClick={open}
+        title="Porównaj wymagane zdjęcia z dokumentacją całego projektu"
         className="flex h-11 items-center gap-1.5 rounded-md border border-cobalt px-3 text-sm font-medium text-cobalt hover:bg-cobalt-wash"
       >
         <ClipboardCheck className="size-4" aria-hidden="true" />

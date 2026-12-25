@@ -70,10 +70,11 @@ export function MapButton({
       <button
         type="button"
         onClick={openDialog}
+        title="Znajdź miejsca na trasie, w których warto sprawdzić zdjęcia"
         className="flex h-11 items-center gap-1.5 rounded-md border border-cobalt px-3 text-sm font-medium text-cobalt hover:bg-cobalt-wash"
       >
         <MapIcon className="size-4" aria-hidden="true" />
-        Mapa
+        Mapa dokumentacji
       </button>
       <dialog
         ref={dialog}

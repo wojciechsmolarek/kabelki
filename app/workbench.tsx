@@ -47,7 +47,9 @@ import { DecisionPanel, type Draft } from './decision-panel';
 import { Logo } from './logo';
 import { Queue, statusMeta, statusOf, type QueueFilter } from './queue';
 import { Completeness } from './completeness';
+import { Help } from './help';
 import { MapButton } from './map-button';
+import wb from './workbench.module.css';
 import { Report } from './report';
 import { VisionPanel } from './vision-panel';
 
@@ -727,7 +729,8 @@ export function Workbench({
         <div className="text-center">
           <p className="text-sm text-ink-soft">Brak rejonów do wyświetlenia.</p>
           {!demo && (
-            <div className="mt-4 flex items-center justify-center gap-2">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+              <Help />
               <AdminPanel />
               <form action={signOut}>
               <button
@@ -776,7 +779,7 @@ export function Workbench({
           <span className="order-1">
             <Logo />
           </span>
-          <div className="order-3 w-full sm:order-2 sm:ml-auto sm:w-auto">
+          <div className="order-3 flex w-full items-center gap-2 sm:order-2 sm:ml-auto sm:w-auto">
             <AreaPicker
               areas={allAreas}
               current={area}
@@ -788,6 +791,7 @@ export function Workbench({
               onToggleFavorite={onToggleFavorite}
               fetchStats={demo ? undefined : getAreaProgress}
             />
+            <Help rules={area.rules} project={area.project} />
           </div>
           {demo || isLocal ? (
             <span className="order-2 ml-auto rounded-md border border-warn/40 bg-warn/10 px-2 py-1 text-[11px] font-medium text-warn sm:order-3 sm:ml-0">
@@ -832,55 +836,65 @@ export function Workbench({
             </span>
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-2">
-            {demo && (
-              <label className="flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-hairline bg-surface px-3 text-sm hover:bg-paper focus-within:border-cobalt focus-within:ring-2 focus-within:ring-cobalt/30">
-                <ImagePlus className="size-4" aria-hidden="true" />
-                Otwórz zdjęcia
-                <input
-                  type="file"
-                  multiple
-                  accept="image/jpeg,image/png,image/webp"
-                  className="sr-only"
-                  onChange={(e) => {
-                    onFiles(e.target.files);
-                    e.target.value = '';
-                  }}
+            <div className={wb.tools} role="group" aria-label="Wybrany rejon">
+              <span className={wb.scope}>Rejon</span>
+              {demo && (
+                <label className="flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-hairline bg-surface px-3 text-sm hover:bg-paper focus-within:border-cobalt focus-within:ring-2 focus-within:ring-cobalt/30">
+                  <ImagePlus className="size-4" aria-hidden="true" />
+                  Otwórz zdjęcia
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/jpeg,image/png,image/webp"
+                    className="sr-only"
+                    onChange={(e) => {
+                      onFiles(e.target.files);
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              )}
+              {current && area.canReview && !isLocal && (
+                <VisionPanel
+                  key={`${area.id}:${current.id}`}
+                  area={area}
+                  photo={current}
+                  demo={demo}
+                  onResults={refreshResults}
                 />
-              </label>
-            )}
-            {current && area.canReview && !isLocal && (
-              <VisionPanel
-                key={`${area.id}:${current.id}`}
-                area={area}
-                photo={current}
-                demo={demo}
-                onResults={refreshResults}
-              />
-            )}
+              )}
+              <button
+                type="button"
+                onClick={() => setView('report')}
+                disabled={areaLoadingId === area.id || !!areaErrors[area.id]}
+                title="Zobacz decyzje i wydrukuj raport dla wybranego rejonu"
+                className="flex h-11 items-center gap-1.5 rounded-md bg-cobalt px-3 text-sm font-medium text-white hover:bg-cobalt-ink disabled:opacity-50"
+              >
+                <Printer className="size-4" aria-hidden="true" />
+                Raport
+              </button>
+            </div>
             {area.canReview && !isLocal && (area.projectId || demo) && (
-              <MapButton
+              <div
+                className={wb.tools}
                 key={area.projectId ?? 'demo'}
-                projectId={area.projectId}
-                name={area.project}
-                demo={demo}
-              />
+                role="group"
+                aria-label="Cały projekt"
+              >
+                <span className={wb.scope}>Cały projekt</span>
+                <MapButton
+                  projectId={area.projectId}
+                  name={area.project}
+                  demo={demo}
+                />
+                {area.projectId && (
+                  <Completeness
+                    projectId={area.projectId}
+                    name={area.project}
+                  />
+                )}
+              </div>
             )}
-            {area.canReview && area.projectId && (
-              <Completeness
-                key={area.projectId}
-                projectId={area.projectId}
-                name={area.project}
-              />
-            )}
-            <button
-              type="button"
-              onClick={() => setView('report')}
-              disabled={areaLoadingId === area.id || !!areaErrors[area.id]}
-              className="flex h-11 items-center gap-1.5 rounded-md bg-cobalt px-3 text-sm font-medium text-white hover:bg-cobalt-ink disabled:opacity-50"
-            >
-              <Printer className="size-4" aria-hidden="true" />
-              Raport
-            </button>
           </div>
           {fileError && (
             <p role="alert" className="w-full text-xs text-danger">

@@ -72,3 +72,32 @@ export function validateOverrides(value: unknown): Overrides | null {
   }
   return rec as Overrides;
 }
+
+// Rule-driven manual checklist — only enabled requirements are shown.
+export function routeNotes(rules: Rules): string[] {
+  const notes = [
+    `Przykrycie od wierzchu najwyższego pakietu do poziomu nawierzchni: standardowo minimum ${rules.lineCm} cm, wzdłuż drogi ${rules.alongRoadCm} cm, w poprzek ${rules.crossingCm} cm.`,
+    `Zdjęcie pomiaru przykrycia co ${rules.depthEvery} m.`,
+    `Zagęszczenie: co ${rules.compactionEvery} m.`,
+    'Oba wymogi niezależnie od nawierzchni.',
+    `Taśma ostrzegawcza: ${rules.tapeMin}–${rules.tapeMax} zdjęcia na 100 m.`,
+  ];
+  if (rules.markerIntervention || rules.markerEnds) {
+    notes.push(
+      `Sprawdź markery${rules.markerIntervention ? ' przy każdej ingerencji' : ''}${rules.markerIntervention && rules.markerEnds ? ' oraz' : ''}${rules.markerEnds ? ' na początku i końcu pakietu' : ''}.`,
+    );
+  }
+  if (rules.activeHouse) {
+    notes.push('Aktywny klient: rurka dokumentowana pod domem.');
+  }
+  if (rules.inactiveContext) {
+    notes.push('Nieaktywny klient: zalecane zbliżenie wpinki i widok lokalizacyjny.');
+  }
+  if (rules.geolocation) {
+    notes.push('Wymagana geolokalizacja zdjęć.');
+  }
+  notes.push(
+    'Ocena pojedynczych zdjęć nie potwierdza ciągłości dokumentacji trasy ani aktywności klienta.',
+  );
+  return notes;
+}

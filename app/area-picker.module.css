@@ -12,6 +12,11 @@
   color: var(--color-ink);
   text-align: left;
 }
+@media (max-width: 639px) {
+  .trigger {
+    min-width: 0;
+  }
+}
 @media (min-width: 640px) {
   .trigger {
     width: auto;
