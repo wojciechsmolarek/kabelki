@@ -7,6 +7,7 @@ import {
   supabaseConfigured,
 } from '@/lib/supabase';
 import { signIn } from './actions';
+import { Dashboard } from './dashboard';
 import { Workbench } from './workbench';
 
 export const dynamic = 'force-dynamic';
@@ -32,6 +33,7 @@ export default async function Page({
 }: {
   searchParams: Promise<{
     error?: string;
+    projekt?: string;
     rejon?: string | string[];
     zdjecie?: string | string[];
   }>;
@@ -55,6 +57,9 @@ export default async function Page({
     !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY &&
     process.env.NODE_ENV === 'development'
   ) {
+    if (demoAreas.length && !params.rejon) {
+      return <Dashboard areas={demoAreas} demo projectId={params.projekt} />;
+    }
     const initial = resolveArea(demoAreas, params.rejon);
     const initialPhoto =
       initial &&
@@ -169,6 +174,15 @@ export default async function Page({
       <Message title="Kabelki · Instatel">
         Nie można wczytać danych. Spróbuj ponownie później.
       </Message>
+    );
+  }
+  if (areas.length && !params.rejon) {
+    return (
+      <Dashboard
+        areas={areas.map((a) => ({ ...a, plan: undefined }))}
+        demo={false}
+        projectId={params.projekt}
+      />
     );
   }
   // The requested (or first) area arrives with its photos; other areas

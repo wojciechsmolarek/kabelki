@@ -16,7 +16,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   checksFor,
-  isDecision,
   rosslebenDepth,
   statusLabels,
   summarize,
@@ -42,6 +41,7 @@ import { photoPlan } from '@/lib/matching';
 import { getAreaPhotos, getAreaProgress } from './area-actions';
 import { saveReview, signOut } from './actions';
 import { AdminPanel } from './admin-panel';
+import { loadStoredDecisions, STORAGE_KEY } from '@/lib/demo-decisions';
 import { AreaPicker } from './area-picker';
 import { DecisionPanel, type Draft } from './decision-panel';
 import { Logo } from './logo';
@@ -53,27 +53,10 @@ import wb from './workbench.module.css';
 import { Report } from './report';
 import { VisionPanel } from './vision-panel';
 
-const STORAGE_KEY = 'kabelki.demo.v1';
 const LOCAL_AREA_ID = 'local-photos';
 const FILE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 export type NumberedPhoto = Photo & { nr: number };
-
-function loadStoredDecisions(): Record<string, Decision> {
-  try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== 'object' || parsed === null) return {};
-    const out: Record<string, Decision> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (isDecision(value)) out[key] = value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
 
 function Stage({
   photo,
@@ -776,8 +759,16 @@ export function Workbench({
     <div className="flex min-h-dvh flex-col bg-paper font-sans text-ink lg:h-dvh lg:overflow-hidden">
       <header className="no-print shrink-0 border-b border-hairline bg-surface">
         <div className="mx-auto flex max-w-[1500px] flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2">
-          <span className="order-1">
+          <span className="order-1 flex items-center gap-3">
             <Logo />
+            {!saving && (
+              <a
+                href={area.projectId ? `/?projekt=${area.projectId}` : '/'}
+                className="text-xs text-ink-soft underline-offset-2 hover:text-ink hover:underline"
+              >
+                Przegląd projektu
+              </a>
+            )}
           </span>
           <div className="order-3 flex w-full items-center gap-2 sm:order-2 sm:ml-auto sm:w-auto">
             <AreaPicker

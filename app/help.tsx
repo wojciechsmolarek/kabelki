@@ -29,6 +29,13 @@ export function Help({ rules, project }: { rules?: Rules; project?: string }) {
       title: 'Od czego zacząć?',
       items: [
         {
+          title: 'Przegląd projektu',
+          text:
+            'Link „Przegląd projektu” obok logo otwiera podsumowanie: postęp decyzji, ' +
+            'rejony z uwagami i mapę wskazań. Kliknięcie rejonu przechodzi do jego zdjęć, ' +
+            'a „Pierwsza uwaga” do konkretnego zdjęcia. To podgląd pracy, nie lista usterek.',
+        },
+        {
           title: 'Rejon a projekt',
           text:
             'Rejon to ulica lub odcinek wybrany u góry ekranu. Projekt obejmuje wszystkie jego rejony.',

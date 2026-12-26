@@ -7,7 +7,7 @@ import type { ProjectMap } from '@/lib/documentation-map';
 import { getProjectMap } from './map-actions';
 import styles from './map.module.css';
 
-const MapWorkspace = dynamic(() => import('./map-workspace'), {
+export const MapWorkspace = dynamic(() => import('./map-workspace'), {
   ssr: false,
   loading: () => (
     <p className={styles.loading}>
