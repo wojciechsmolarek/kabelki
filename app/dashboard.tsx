@@ -17,7 +17,20 @@ import { Logo } from './logo';
 import { MapWorkspace } from './map-button';
 import { getProjectMap } from './map-actions';
 
-type Load<T> = { kind: 'loading' } | { kind: 'error' } | { kind: 'data'; value: T };
+type Load<T> =
+  | { kind: 'loading' }
+  | { kind: 'error'; message?: string }
+  | { kind: 'data'; value: T };
+
+const GENERIC = 'Operacja nie powiodła się.';
+const errMsg = (v: unknown) =>
+  typeof v === 'object' && v !== null && 'error' in v
+    ? String((v as { error: string }).error)
+    : undefined;
+const toError = (msg?: string) => ({
+  kind: 'error' as const,
+  message: msg && !msg.startsWith(GENERIC) ? msg : undefined,
+});
 
 const flagCount = (f?: Flags) => (f ? f.fix + f.missing + f.clarify : 0);
 
@@ -70,7 +83,7 @@ export function Dashboard({
           const v = await getAreaProgress();
           if (s !== progressSeq.current) return;
           setProgress(
-            'error' in v ? { kind: 'error' } : { kind: 'data', value: v },
+            'error' in v ? toError(errMsg(v)) : { kind: 'data', value: v },
           );
         }
       } catch {
@@ -101,7 +114,7 @@ export function Dashboard({
           const v = await getFlags(project.projectId);
           if (s !== flagsSeq.current) return;
           setFlags(
-            'error' in v ? { kind: 'error' } : { kind: 'data', value: v.flags },
+            'error' in v ? toError(errMsg(v)) : { kind: 'data', value: v.flags },
           );
         } else {
           if (s === flagsSeq.current) setFlags({ kind: 'error' });
@@ -123,7 +136,9 @@ export function Dashboard({
           ? (await import('@/lib/demo-map')).demoMap
           : await getProjectMap(project.projectId ?? '');
         if (s !== mapSeq.current) return;
-        setMap('error' in v ? { kind: 'error' } : { kind: 'data', value: v });
+        setMap(
+          'error' in v ? toError(errMsg(v)) : { kind: 'data', value: v },
+        );
       } catch {
         if (s === mapSeq.current) setMap({ kind: 'error' });
       }
@@ -214,7 +229,7 @@ export function Dashboard({
           )}
           {progress.kind === 'error' && (
             <span className={`${styles.state} ${styles.error}`} role="alert">
-              Nie udało się wczytać postępu.{' '}
+              {progress.message ?? 'Nie udało się wczytać postępu.'}{' '}
               <button type="button" onClick={loadProgress} className={styles.retry}>
                 Spróbuj ponownie
               </button>
@@ -272,7 +287,7 @@ export function Dashboard({
             </label>
             {flags.kind === 'error' && (
               <p className={`${styles.state} ${styles.error}`} role="alert">
-                Nie udało się wczytać uwag.{' '}
+                {flags.message ?? 'Nie udało się wczytać uwag.'}{' '}
                 <button type="button" onClick={loadFlags} className={styles.retry}>
                   Spróbuj ponownie
                 </button>
@@ -345,7 +360,7 @@ export function Dashboard({
             )}
             {showTools && map.kind === 'error' && (
               <p className={`${styles.state} ${styles.error}`} role="alert">
-                Nie udało się wczytać mapy.{' '}
+                {map.message ?? 'Nie udało się wczytać mapy.'}{' '}
                 <button type="button" onClick={loadMap} className={styles.retry}>
                   Spróbuj ponownie
                 </button>

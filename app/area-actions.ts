@@ -47,12 +47,17 @@ export async function getAreaProgress(): Promise<
   const out: Record<string, { total: number; reviewed: number }> = {};
   let from = 0;
   for (;;) {
-    const { data, error } = await supabase
+    const { data, error, count } = await supabase
       .from('area_progress')
-      .select('area_id,total,reviewed')
+      .select('area_id,total,reviewed', { count: 'exact' })
       .order('area_id')
       .range(from, from + 999);
-    if (error) return { error: 'Operacja nie powiodła się. Spróbuj ponownie.' };
+    if (error) {
+      if (error.code === '57014') {
+        return { error: 'Przekroczono czas wczytywania postępu.' };
+      }
+      return { error: 'Operacja nie powiodła się. Spróbuj ponownie.' };
+    }
     const rows = data ?? [];
     if (!rows.length) break;
     for (const r of rows) {
@@ -66,6 +71,7 @@ export async function getAreaProgress(): Promise<
       out[r.area_id] = { total: r.total, reviewed: r.reviewed };
     }
     from += rows.length;
+    if (count !== null && from >= count) break;
   }
   return out;
 }

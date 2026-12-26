@@ -231,6 +231,23 @@ before(async () => {
   ).replace(/return \([\s\S]*?\);\nend;/, 'return inspection;\nend;');
   await db.exec(sql14);
 
+  // 0015: keep the visibility guard and grants verbatim, stub only the
+  // PostGIS geometry return.
+  const sql15 = readFileSync(
+    join(
+      import.meta.dirname,
+      '..',
+      'supabase',
+      'migrations',
+      '0015_dashboard_reads.sql',
+    ),
+    'utf8',
+  ).replace(
+    /return \(\s*with lines as [\s\S]*?\);\nend;/,
+    "return jsonb_build_object('revision',revision::text);\nend;",
+  );
+  await db.exec(sql15);
+
   // Smoke check of the manual first-admin bootstrap script; rolled back so
   // the fixtures below start from a clean state.
   const bootstrap = readFileSync(
@@ -936,5 +953,53 @@ test('documentation_map: reviewer guard, others denied', async () => {
   });
   await asUser(U.other, async () => {
     await assert.rejects(q(call), /insufficient_privilege|42501/);
+  });
+});
+
+test('documentation_map_part: both parts share revision, guards enforced', async () => {
+  const call = (part: string, target = P1) =>
+    `select public.documentation_map_part('${target}','${part}') as doc`;
+  await asUser(U.admin, async () => {
+    const insp = await q(call('inspection'));
+    const draw = await q(call('drawing'));
+    assert.equal(
+      (insp[0].doc as { revision: string }).revision,
+      (draw[0].doc as { revision: string }).revision,
+    );
+  });
+  await asUser(U.ctrl, async () => {
+    assert.ok(
+      ((await q(call('inspection')))[0].doc as { revision: string })
+        .revision != null,
+    );
+  });
+  await asUser(U.admin, async () => {
+    await assert.rejects(q(call('bogus')), /invalid_parameter_value|22023/);
+  });
+  await asUser(U.grp, async () => {
+    await assert.rejects(q(call('inspection')), /insufficient_privilege|42501/);
+    await assert.rejects(q(call('drawing')), /insufficient_privilege|42501/);
+  });
+  await asUser(U.other, async () => {
+    await assert.rejects(q(call('inspection')), /insufficient_privilege|42501/);
+    await assert.rejects(q(call('drawing')), /insufficient_privilege|42501/);
+  });
+  // Controller is a member of P1's org but not of P3's.
+  await asUser(U.ctrl, async () => {
+    await assert.rejects(
+      q(call('inspection', P3)),
+      /insufficient_privilege|42501/,
+    );
+    await assert.rejects(
+      q(call('drawing', P3)),
+      /insufficient_privilege|42501/,
+    );
+  });
+  // A user with no memberships sees no progress rows at all.
+  await asUser(U.nobody, async () => {
+    assert.deepEqual(
+      await q('select area_id,total,reviewed from public.area_progress'),
+      [],
+    );
   });
 });

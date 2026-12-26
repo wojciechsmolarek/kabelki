@@ -9,6 +9,14 @@ const UUID_RE =
 
 const ERR_GENERIC = { error: 'Operacja nie powiodła się. Spróbuj ponownie.' };
 
+function mapError(code?: string) {
+  if (code === 'PGRST202') return { error: 'Mapa wymaga migracji 0015.' };
+  if (code === '57014') {
+    return { error: 'Przekroczono czas wczytywania mapy.' };
+  }
+  return ERR_GENERIC;
+}
+
 export async function getProjectMap(
   projectId: string,
 ): Promise<ProjectMap | { error: string }> {
@@ -29,17 +37,34 @@ export async function getProjectMap(
     .maybeSingle();
   if (pErr || !project) return ERR_GENERIC;
 
-  // The security-definer RPC enforces reviewer access; a missing function
-  // means migration 0014 has not been applied.
-  const { data, error } = await supabase.rpc('documentation_map', {
-    target: projectId,
-  });
-  if (error) {
-    if (error.code === 'PGRST202') {
-      return { error: 'Mapa wymaga migracji 0014.' };
-    }
-    return ERR_GENERIC;
-  }
+  // Two separate statements keep each inside the PostgREST statement
+  // budget; revisions prove both parts came from the same snapshot.
+  // A missing function means migration 0015 has not been applied.
+  const fetchPart = (part: 'inspection' | 'drawing') =>
+    supabase.rpc('documentation_map_part', { target: projectId, part });
+  const inspection = await fetchPart('inspection');
+  if (inspection.error || !inspection.data?.inspection)
+    return mapError(inspection.error?.code);
+  const drawing = await fetchPart('drawing');
+  if (
+    drawing.error ||
+    !drawing.data?.drawing ||
+    !drawing.data?.locations
+  )
+    return mapError(drawing.error?.code);
+  if (
+    typeof inspection.data.revision !== 'string' ||
+    inspection.data.revision !== drawing.data.revision
+  )
+    return {
+      error:
+        'Dane projektu zmieniły się podczas wczytywania mapy. Spróbuj ponownie.',
+    };
+  const data = {
+    inspection: inspection.data.inspection,
+    drawing: drawing.data.drawing,
+    locations: drawing.data.locations,
+  };
 
   let rules;
   try {
